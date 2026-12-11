@@ -1,0 +1,9 @@
+target/
+.maven-repository/
+config/server.env
+config/client.env
+config/tls/
+*.log
+.idea/
+.vscode/
+
