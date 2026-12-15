@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import vn.vocaclass.client.net.ClientConnection;
 import vn.vocaclass.client.net.HttpsApiClient;
 import vn.vocaclass.common.ApiEnvelope;
+import vn.vocaclass.common.ConfirmDialog;
 import vn.vocaclass.common.DateTimeFormats;
 import vn.vocaclass.common.Response;
 import vn.vocaclass.common.TlsSupport;
@@ -20,7 +21,7 @@ import java.util.function.Consumer;
 /** Java Swing desktop Client. All business operations use the configured TCP endpoint. */
 public final class ClientFrame extends JFrame {
     private static final Color CONTENT_BG = ClientTheme.CONTENT, PANEL = ClientTheme.CARD;
-    private static final Color BLUE = ClientTheme.SECONDARY_BLUE, TEXT = ClientTheme.NAVY, MUTED = ClientTheme.SLATE;
+    private static final Color BLUE = Color.BLACK, TEXT = Color.BLACK, MUTED = Color.BLACK;
     private static final Color SIDEBAR = ClientTheme.LIGHT_BLUE, BORDER = ClientTheme.BORDER, NAV_SELECTED = ClientTheme.CREAM;
     private final ClientConnection connection = new ClientConnection();
     private final Object connectionLock = new Object();
@@ -39,6 +40,7 @@ public final class ClientFrame extends JFrame {
     private long userId;
     private long selectedRoomId;
     private long activeExamId;
+    private final Set<Long> shownLeaderboardExamIds=new HashSet<>();
     private JPanel dashboard;
     private final JPanel content = new JPanel(new BorderLayout(12,12));
 
@@ -89,7 +91,7 @@ public final class ClientFrame extends JFrame {
         cards.show(root,"auth");
         new SwingWorker<Void,Void>() {
             protected Void doInBackground() throws Exception { connectToConfiguredServer(); return null; }
-            protected void done() { try { get(); setStatus("Máy chủ đã sẵn sàng."); } catch(Exception exception) { setStatus("Chưa kết nối được máy chủ. Bạn có thể thử đăng nhập lại."); } }
+            protected void done() { try { get(); setStatus("Máy chủ đã sẵn sàng."); } catch(Exception exception) { setStatus(serverConnectionError(exception)); } }
         }.execute();
     }
     private JPanel authPanel() {
@@ -122,7 +124,7 @@ public final class ClientFrame extends JFrame {
         addNav(menu,"Bài học từ vựng",()->showVocabularyLessons());
         JPanel profile=new JPanel();profile.setOpaque(false);profile.setLayout(new BoxLayout(profile,BoxLayout.Y_AXIS));
         JLabel caption=label("TÀI KHOẢN",11,MUTED,true);caption.setBorder(new EmptyBorder(8,4,6,4));profile.add(caption);profile.add(accountLabel);
-        JButton logout=new ClientTheme.SoftButton("Đăng xuất",ClientTheme.CREAM,ClientTheme.TERRACOTTA,ClientTheme.ORANGE_HOVER,ClientTheme.TERRACOTTA);logout.setIcon(ClientTheme.navigationIcon("Đăng xuất",ClientTheme.TERRACOTTA));logout.setIconTextGap(10);logout.setHorizontalAlignment(SwingConstants.LEFT);logout.setAlignmentX(Component.LEFT_ALIGNMENT);logout.setMaximumSize(new Dimension(Integer.MAX_VALUE,42));logout.addActionListener(e->call("LOGOUT",Map.of(),r->{httpsApi=null;connectionId=null;username=null;displayName=null;userId=0;accountLabel.setText("Chưa đăng nhập");connection.close();cards.show(root,"auth");setStatus("Đã đăng xuất.");}));
+        JButton logout=new ClientTheme.SoftButton("Đăng xuất",ClientTheme.CREAM,Color.BLACK,ClientTheme.ORANGE_HOVER,Color.BLACK);logout.setIcon(ClientTheme.navigationIcon("Đăng xuất",Color.BLACK));logout.setIconTextGap(10);logout.setHorizontalAlignment(SwingConstants.LEFT);logout.setAlignmentX(Component.LEFT_ALIGNMENT);logout.setMaximumSize(new Dimension(Integer.MAX_VALUE,42));logout.addActionListener(e->call("LOGOUT",Map.of(),r->{httpsApi=null;connectionId=null;username=null;displayName=null;userId=0;accountLabel.setText("Chưa đăng nhập");connection.close();cards.show(root,"auth");setStatus("Đã đăng xuất.");}));
         profile.add(Box.createVerticalStrut(8));profile.add(logout);
         JScrollPane menuScroll=new JScrollPane(menu);menuScroll.setBorder(null);menuScroll.setOpaque(false);menuScroll.getViewport().setOpaque(false);menuScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);menuScroll.getVerticalScrollBar().setUnitIncrement(18);
         side.add(menuScroll,BorderLayout.CENTER);side.add(profile,BorderLayout.SOUTH);return side;
@@ -200,33 +202,34 @@ public final class ClientFrame extends JFrame {
     }
     private void createRoom() {
         selectNavigation("Tạo phòng");
-        JTextField name=new JTextField("Phòng VocaClass",22);JSpinner questions=new JSpinner(new SpinnerNumberModel(4,1,100,1));JPasswordField password=new JPasswordField(18);JSpinner capacity=new JSpinner(new SpinnerNumberModel(20,2,200,1));JPanel form=new JPanel(new GridLayout(0,2,8,8));form.add(new JLabel("Tên phòng"));form.add(name);form.add(new JLabel("Số câu hỏi"));form.add(questions);form.add(new JLabel("Mật khẩu (để trống nếu không cần)"));form.add(password);form.add(new JLabel("Số người tối đa"));form.add(capacity);
-        if(JOptionPane.showConfirmDialog(this,form,"Tạo phòng học/thi",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
-        Map<String,Object> data=Map.of("name",name.getText().trim(),"questionCount",questions.getValue(),"password",new String(password.getPassword()),"maxMembers",capacity.getValue());
+        JTextField name=new JTextField("Phòng VocaClass",22),durationMinutes=new JTextField("10",5);JSpinner questions=new JSpinner(new SpinnerNumberModel(4,1,100,1));JPasswordField password=new JPasswordField(18);JSpinner capacity=new JSpinner(new SpinnerNumberModel(20,2,200,1));JPanel form=new JPanel(new GridLayout(0,2,8,8));form.add(new JLabel("Tên phòng"));form.add(name);form.add(new JLabel("Số câu hỏi"));form.add(questions);form.add(new JLabel("Thời gian làm bài (phút, 1–120)"));form.add(durationMinutes);form.add(new JLabel("Mật khẩu (để trống nếu không cần)"));form.add(password);form.add(new JLabel("Số người tối đa"));form.add(capacity);
+        int durationSeconds;
+        while(true){if(JOptionPane.showConfirmDialog(this,form,"Tạo phòng học/thi",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;try{int minutes=Integer.parseInt(durationMinutes.getText().trim());if(minutes<1||minutes>120)throw new NumberFormatException();durationSeconds=minutes*60;break;}catch(NumberFormatException invalid){JOptionPane.showMessageDialog(this,"Thời gian phải là số nguyên từ 1 đến 120 phút.","Thời gian không hợp lệ",JOptionPane.WARNING_MESSAGE);durationMinutes.requestFocusInWindow();durationMinutes.selectAll();}}
+        Map<String,Object> data=Map.of("name",name.getText().trim(),"questionCount",questions.getValue(),"durationSeconds",durationSeconds,"password",new String(password.getPassword()),"maxMembers",capacity.getValue());
         call("ROOM_CREATE",data,r->{if(!r.success()){message(r.message(),true);return;}JsonObject d=object(r);selectedRoomId=num(d,"roomId");message("Đã tạo phòng. Mã phòng: "+str(d,"roomCode"),false);showRooms();});
     }
     private void joinRoom(String code,String roomPassword) { call("ROOM_JOIN",Map.of("roomCode",code,"password",roomPassword),r->{if(!r.success()){message(r.message(),true);return;}JsonObject d=object(r);selectedRoomId=num(d,"roomId");message("Bạn đã tham gia phòng "+str(d,"roomCode"),false);showRoomDetail(d);}); }
     private void showRoomDetail(JsonObject room) {
         JPanel p=page("Phòng "+str(room,"name"),"Mã phòng: "+str(room,"roomCode")+"  •  "+num(room,"memberCount")+" thành viên");JPanel actions=new JPanel(new FlowLayout(FlowLayout.LEFT));actions.setOpaque(false);JButton members=button("Danh sách thành viên",false),start=button("Bắt đầu bài thi chung",true),leave=button("Rời phòng",false);actions.add(members);actions.add(start);actions.add(leave);
         if(isRoomOwner(room)){JButton edit=button("Sửa phòng",false),close=button("Xóa phòng",false);edit.addActionListener(e->editRoom(room));close.addActionListener(e->closeRoom(room));actions.add(edit);actions.add(close);}
-        JTextArea info=new JTextArea("Chủ phòng: "+str(room,"ownerName")+"\nSố câu hỏi đã chọn: "+num(room,"questionCount")+"\nBài thi sử dụng cùng bộ câu hỏi và thứ tự cho tất cả thành viên. Server tự chấm và lưu kết quả.");info.setEditable(false);info.setOpaque(false);info.setForeground(TEXT);JPanel body=new JPanel(new BorderLayout(0,10));body.setOpaque(false);body.add(actions,BorderLayout.NORTH);body.add(info,BorderLayout.CENTER);p.add(body,BorderLayout.CENTER);
+        JTextArea info=new JTextArea("Chủ phòng: "+str(room,"ownerName")+"\nSố câu hỏi đã chọn: "+num(room,"questionCount")+"\nThời gian làm bài: "+(num(room,"durationSeconds")/60)+" phút\nBài thi sử dụng cùng bộ câu hỏi và thứ tự cho tất cả thành viên. Server tự chấm và lưu kết quả.");info.setEditable(false);info.setOpaque(false);info.setForeground(TEXT);JPanel body=new JPanel(new BorderLayout(0,10));body.setOpaque(false);body.add(actions,BorderLayout.NORTH);body.add(info,BorderLayout.CENTER);p.add(body,BorderLayout.CENTER);
         members.addActionListener(e->call("ROOM_MEMBERS",Map.of("roomId",num(room,"roomId")),r->{if(!r.success()){message(r.message(),true);return;}JOptionPane.showMessageDialog(this,prettyArray(object(r).getAsJsonArray("members")),"Thành viên phòng",JOptionPane.INFORMATION_MESSAGE);}));
-        start.addActionListener(e->call("EXAM_START",Map.of("roomId",num(room,"roomId"),"durationSeconds",600),r->{if(!r.success()){message(r.message(),true);return;}launchExam(object(r));}));
+        start.addActionListener(e->call("EXAM_START",Map.of("roomId",num(room,"roomId")),r->{if(!r.success()){message(r.message(),true);return;}launchExam(object(r));}));
         leave.addActionListener(e->call("ROOM_LEAVE",Map.of("roomId",num(room,"roomId")),r->{if(!r.success())message(r.message(),true);showRooms();}));
         content.removeAll();content.add(p);content.revalidate();content.repaint();
     }
     private boolean isRoomOwner(JsonObject room){return userId>0&&num(room,"ownerId")==userId;}
     private void editRoom(JsonObject room){
         if(!isRoomOwner(room)){message("Chỉ chủ phòng mới được sửa phòng này.",true);return;}
-        JTextField name=new JTextField(str(room,"name"),22);JSpinner questions=new JSpinner(new SpinnerNumberModel((int)Math.max(1,num(room,"questionCount")),1,100,1));JSpinner capacity=new JSpinner(new SpinnerNumberModel((int)Math.max(2,num(room,"maxMembers")),2,200,1));
-        JPanel form=new JPanel(new GridLayout(0,2,8,8));form.add(new JLabel("Tên phòng"));form.add(name);form.add(new JLabel("Số câu hỏi"));form.add(questions);form.add(new JLabel("Số người tối đa"));form.add(capacity);
-        if(JOptionPane.showConfirmDialog(this,form,"Sửa phòng",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
-        JsonObject data=new JsonObject();data.addProperty("roomId",num(room,"roomId"));data.addProperty("name",name.getText().trim());data.addProperty("questionCount",(Integer)questions.getValue());data.addProperty("maxMembers",(Integer)capacity.getValue());
-        call("ROOM_UPDATE",Map.of("roomId",num(room,"roomId"),"name",name.getText().trim(),"questionCount",questions.getValue(),"maxMembers",capacity.getValue()),r->{if(!r.success()){message(r.message(),true);return;}message(r.message(),false);showRooms();});
+        JTextField name=new JTextField(str(room,"name"),22),durationMinutes=new JTextField(String.valueOf(Math.max(1,num(room,"durationSeconds")/60)),5);JSpinner questions=new JSpinner(new SpinnerNumberModel((int)Math.max(1,num(room,"questionCount")),1,100,1));JSpinner capacity=new JSpinner(new SpinnerNumberModel((int)Math.max(2,num(room,"maxMembers")),2,200,1));
+        JPanel form=new JPanel(new GridLayout(0,2,8,8));form.add(new JLabel("Tên phòng"));form.add(name);form.add(new JLabel("Số câu hỏi"));form.add(questions);form.add(new JLabel("Thời gian làm bài (phút, 1–120)"));form.add(durationMinutes);form.add(new JLabel("Số người tối đa"));form.add(capacity);
+        int durationSeconds;
+        while(true){if(JOptionPane.showConfirmDialog(this,form,"Sửa phòng",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;try{int minutes=Integer.parseInt(durationMinutes.getText().trim());if(minutes<1||minutes>120)throw new NumberFormatException();durationSeconds=minutes*60;break;}catch(NumberFormatException invalid){JOptionPane.showMessageDialog(this,"Thời gian phải là số nguyên từ 1 đến 120 phút.","Thời gian không hợp lệ",JOptionPane.WARNING_MESSAGE);durationMinutes.requestFocusInWindow();durationMinutes.selectAll();}}
+        call("ROOM_UPDATE",Map.of("roomId",num(room,"roomId"),"name",name.getText().trim(),"questionCount",questions.getValue(),"maxMembers",capacity.getValue(),"durationSeconds",durationSeconds),r->{if(!r.success()){message(r.message(),true);return;}message(r.message(),false);showRooms();});
     }
     private void closeRoom(JsonObject room){
         if(!isRoomOwner(room)){message("Chỉ chủ phòng mới được xóa phòng này.",true);return;}
-        if(JOptionPane.showConfirmDialog(this,"Đóng phòng "+str(room,"roomCode")+" khỏi danh sách? Lịch sử thi vẫn được lưu.","Xóa phòng",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION)return;
+        if(ConfirmDialog.showYesNo(this,"Đóng phòng "+str(room,"roomCode")+" khỏi danh sách? Lịch sử thi vẫn được lưu.","Xóa phòng")!=JOptionPane.YES_OPTION)return;
         call("ROOM_CLOSE",Map.of("roomId",num(room,"roomId")),r->{if(!r.success()){message(r.message(),true);return;}selectedRoomId=0;message(r.message(),false);showRooms();});
     }
     private void launchExam(JsonObject exam) {
@@ -257,7 +260,7 @@ public final class ClientFrame extends JFrame {
         addVocabularyText(item,"Ví dụ",str(value,"exampleEn"),false);
         String translation=str(value,"exampleVi");addVocabularyText(item,"Dịch ví dụ",translation.isBlank()?"Chưa có trong bộ dữ liệu này.":translation,false);
         JPanel tags=new JPanel(new FlowLayout(FlowLayout.LEFT,6,5));tags.setOpaque(false);
-        String cefr=str(value,"cefrLevel");if(!cefr.isBlank())tags.add(vocabularyTag("CEFR  "+cefr,ClientTheme.CREAM,ClientTheme.TERRACOTTA));
+        String cefr=str(value,"cefrLevel");if(!cefr.isBlank())tags.add(vocabularyTag("CEFR  "+cefr,ClientTheme.CREAM,Color.BLACK));
         String category=str(value,"category");if(!category.isBlank())tags.add(vocabularyTag(category+"  •  "+str(value,"difficulty"),ClientTheme.LIGHT_BLUE,ClientTheme.NAVY));
         if(tags.getComponentCount()>0){tags.setAlignmentX(Component.LEFT_ALIGNMENT);item.add(tags);}
         return item;
@@ -317,10 +320,48 @@ public final class ClientFrame extends JFrame {
     private JPanel historyCard(JsonObject row) {
         JPanel item=card();item.setLayout(new BorderLayout(12,6));item.setBorder(new EmptyBorder(14,18,14,18));
         JPanel info=new JPanel();info.setOpaque(false);info.setLayout(new BoxLayout(info,BoxLayout.Y_AXIS));info.add(label(str(row,"title"),16,TEXT,true));info.add(Box.createVerticalStrut(5));info.add(label("Bắt đầu: "+DateTimeFormats.formatInstant(str(row,"started_at")),13,MUTED,false));
-        JPanel result=new JPanel();result.setOpaque(false);result.setLayout(new BoxLayout(result,BoxLayout.Y_AXIS));result.add(label(num(row,"score")+" điểm",18,BLUE,true));result.add(label(str(row,"status"),12,MUTED,false));item.add(info,BorderLayout.CENTER);item.add(result,BorderLayout.EAST);item.setMaximumSize(new Dimension(Integer.MAX_VALUE,100));return item;
+        JPanel result=new JPanel();result.setOpaque(false);result.setLayout(new BoxLayout(result,BoxLayout.Y_AXIS));result.add(label(num(row,"score")+" điểm",18,BLUE,true));result.add(label(str(row,"status"),12,MUTED,false));JButton review=button("Xem",false);review.addActionListener(e->showExamReview(num(row,"exam_session_id")));JButton leaderboard=button("Xếp hạng",false);leaderboard.addActionListener(e->showExamLeaderboard(num(row,"exam_session_id")));result.add(Box.createVerticalStrut(5));result.add(review);result.add(Box.createVerticalStrut(4));result.add(leaderboard);item.add(info,BorderLayout.CENTER);item.add(result,BorderLayout.EAST);item.setMaximumSize(new Dimension(Integer.MAX_VALUE,160));return item;
+    }
+    private void showExamLeaderboard(long examId) {
+        if(examId<=0){message("Mã bài thi trong lịch sử không hợp lệ.",true);return;}
+        call("EXAM_LEADERBOARD",Map.of("examId",examId),response->{if(!response.success()){message(response.message(),true);return;}displayLeaderboard(object(response));});
+    }
+    private void showExamReview(long examId) {
+        if(examId<=0){message("Mã bài thi trong lịch sử không hợp lệ.",true);return;}
+        JsonObject request=new JsonObject();request.addProperty("examId",examId);
+        callHttps("/api/v1/study/review",request,response->{if(!response.success()){message(response.message(),true);return;}showExamReviewDialog(object(response.data()));});
+    }
+    private void showExamReviewDialog(JsonObject review) {
+        JDialog dialog=new JDialog(this,"Xem lại bài thi",true);dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);dialog.setLayout(new BorderLayout(12,12));
+        JPanel content=new JPanel();content.setLayout(new BoxLayout(content,BoxLayout.Y_AXIS));content.setBackground(CONTENT_BG);content.setBorder(new EmptyBorder(16,18,16,18));
+        content.add(label(str(review,"title"),20,TEXT,true));content.add(Box.createVerticalStrut(5));content.add(label("Điểm: "+num(review,"score")+"  •  Trạng thái: "+str(review,"status")+"  •  "+DateTimeFormats.formatInstant(str(review,"startedAt")),13,MUTED,false));content.add(Box.createVerticalStrut(14));
+        JsonArray questions=array(review,"questions");
+        if(questions.isEmpty())content.add(label("Không có câu hỏi đã lưu cho lần thi này.",14,MUTED,false));
+        for(JsonElement element:questions){
+            if(!element.isJsonObject())continue;JsonObject question=element.getAsJsonObject();JPanel card=card();card.setLayout(new BoxLayout(card,BoxLayout.Y_AXIS));card.setBorder(new EmptyBorder(12,14,12,14));
+            String promptText="Câu "+num(question,"position")+": "+str(question,"prompt");card.add(wrappedText(promptText,15,TEXT,wrappedLineCount(promptText,15,false,680)));card.add(Box.createVerticalStrut(6));
+            String outcome=str(question,"outcome");boolean unanswered="UNANSWERED".equals(outcome);Color outcomeColor=Color.BLACK;
+            card.add(label(unanswered?"Chưa trả lời":"CORRECT".equals(outcome)?"Đúng":"Sai",13,outcomeColor,true));
+            JsonArray options=array(question,"options");for(JsonElement optionElement:options){if(!optionElement.isJsonObject())continue;JsonObject option=optionElement.getAsJsonObject();boolean correct=bool(option,"correct"),selected=bool(option,"selected");String prefix=(correct?"✓ Đáp án đúng  ":"")+(selected?"• Bạn đã chọn  ":"");String optionText=prefix+str(option,"text");card.add(wrappedText(optionText,14,Color.BLACK,wrappedLineCount(optionText,14,false,680)));}
+            card.setAlignmentX(Component.LEFT_ALIGNMENT);content.add(card);content.add(Box.createVerticalStrut(10));
+        }
+        JScrollPane scroll=new JScrollPane(content);scroll.setBorder(BorderFactory.createEmptyBorder());scroll.getViewport().setBackground(CONTENT_BG);scroll.setPreferredSize(new Dimension(760,540));dialog.add(scroll,BorderLayout.CENTER);
+        JButton close=button("Đóng",false);close.addActionListener(e->dialog.dispose());JPanel footer=new JPanel(new FlowLayout(FlowLayout.RIGHT));footer.setBackground(CONTENT_BG);footer.add(close);dialog.add(footer,BorderLayout.SOUTH);dialog.pack();dialog.setMinimumSize(new Dimension(600,400));dialog.setLocationRelativeTo(this);dialog.setVisible(true);
     }
     private void onEvent(JsonObject event) { String action=event.has("action")?event.get("action").getAsString():"";SwingUtilities.invokeLater(()->{if(action.equals("ROOMS_CHANGED")&&content.isShowing())status.setText("Danh sách phòng vừa được cập nhật từ Server.");if(action.equals("EXAM_STARTED")){JsonObject data=event.has("data")?event.getAsJsonObject("data"):event;if(data.has("questions"))launchExam(data);}if(action.equals("EXAM_RESULTS")){showLeaderboard(event);}}); }
-    private void showLeaderboard(JsonObject result) { JsonArray rows=result.has("results")&&result.get("results").isJsonArray()?result.getAsJsonArray("results"):new JsonArray();StringBuilder text=new StringBuilder("Bảng điểm chung — xếp từ thấp đến cao\n\n");for(JsonElement e:rows){JsonObject row=e.getAsJsonObject();text.append("Hạng ").append(num(row,"rank")).append("  •  ").append(str(row,"displayName")).append(" (@").append(str(row,"username")).append(")  •  ").append(num(row,"score")).append(" điểm\n");}if(rows.isEmpty())text.append("Chưa có dữ liệu kết quả.");JOptionPane.showMessageDialog(this,text.toString(),"Kết quả bài thi",JOptionPane.INFORMATION_MESSAGE);showHistory();}
+    private void showLeaderboard(JsonObject result) { long examId=num(result,"examId");if(examId>0&&!shownLeaderboardExamIds.add(examId))return;displayLeaderboard(result);showHistory();}
+    private void displayLeaderboard(JsonObject result) {
+        JsonArray rows=array(result,"results");
+        javax.swing.table.DefaultTableModel model=new javax.swing.table.DefaultTableModel(
+                new Object[]{"Hạng","Tên hiển thị","Username","Điểm","Hoàn thành lúc"},0){@Override public boolean isCellEditable(int row,int column){return false;}};
+        for(JsonElement element:rows){if(!element.isJsonObject())continue;JsonObject row=element.getAsJsonObject();String completedAt=str(row,"completedAt");model.addRow(new Object[]{num(row,"rank"),str(row,"displayName"),str(row,"username"),num(row,"score"),completedAt.isBlank()?"Không lưu thời gian":DateTimeFormats.formatInstant(completedAt)});}
+        JTable table=new JTable(model);table.setFillsViewportHeight(true);table.setRowHeight(28);table.setAutoCreateRowSorter(false);
+        table.getColumnModel().getColumn(0).setPreferredWidth(55);table.getColumnModel().getColumn(1).setPreferredWidth(180);table.getColumnModel().getColumn(2).setPreferredWidth(140);table.getColumnModel().getColumn(3).setPreferredWidth(70);table.getColumnModel().getColumn(4).setPreferredWidth(180);
+        JPanel body=new JPanel(new BorderLayout(0,10));body.setBorder(new EmptyBorder(14,16,14,16));body.setBackground(CONTENT_BG);body.add(label(str(result,"title").isBlank()?"Bảng xếp hạng bài thi #"+num(result,"examId"):str(result,"title"),18,TEXT,true),BorderLayout.NORTH);
+        if(model.getRowCount()==0)body.add(label("Chưa có thí sinh nào hoàn thành bài thi này.",14,MUTED,false),BorderLayout.CENTER);
+        else{JScrollPane scroll=new JScrollPane(table);body.add(scroll,BorderLayout.CENTER);}
+        JOptionPane.showMessageDialog(this,body,"Xếp hạng bài thi",JOptionPane.INFORMATION_MESSAGE);
+    }
     private void call(String action,Map<String,?> data,Consumer<Response> done) { connection.request(action,data).whenComplete((r,error)->SwingUtilities.invokeLater(()->{if(error!=null){message("Lỗi kết nối: "+error.getMessage(),true);return;}if(r!=null&&!r.success())status.setText(r.message());done.accept(r);})); }
     private void callHttps(String endpoint,JsonObject request,Consumer<ApiEnvelope> done) {
         new SwingWorker<ApiEnvelope,Void>() {
@@ -330,7 +371,7 @@ public final class ClientFrame extends JFrame {
                     JsonObject body=request.deepCopy();
                     if(!"/api/v1/auth/register".equals(endpoint)) body.addProperty("connectionId",connectionId);
                     return httpsApi.post(endpoint,body);
-                } catch(Exception exception) { return new ApiEnvelope(false,"Không kết nối được tới Server. Hãy bật Server và thử lại.",null); }
+                } catch(Exception exception) { return new ApiEnvelope(false,serverConnectionError(exception),null); }
             }
             protected void done() {
                 try { ApiEnvelope response=get();if(!response.success())setStatus(response.message());done.accept(response); }
@@ -338,17 +379,51 @@ public final class ClientFrame extends JFrame {
             }
         }.execute();
     }
+    private String serverConnectionError(Throwable error) {
+        Throwable cause=error;while(cause.getCause()!=null&&cause.getCause()!=cause)cause=cause.getCause();
+        String host=ClientConfig.value("CLIENT_SERVER_HOST","127.0.0.1").trim();
+        String tcpPort=ClientConfig.value("CLIENT_SERVER_PORT","8888");
+        String httpsPort=ClientConfig.value("CLIENT_HTTPS_PORT","8443");
+        String detail=cause.getMessage();
+        if(cause instanceof java.net.ConnectException)detail="không có dịch vụ đang lắng nghe (kiểm tra Server và cổng mạng)";
+        else if(cause instanceof java.net.UnknownHostException)detail="không tìm thấy địa chỉ máy chủ";
+        else if(cause instanceof javax.net.ssl.SSLException)detail="lỗi bắt tay TLS hoặc chứng chỉ: "+detail;
+        if(detail==null||detail.isBlank())detail=cause.getClass().getSimpleName();
+        return "Không kết nối được Server "+host+" (TCP/TLS "+tcpPort+", HTTPS "+httpsPort+"). "+detail;
+    }
     private void showPage(JPanel p){content.removeAll();content.add(p);content.revalidate();content.repaint();}
     private JPanel page(String title,String subtitle){JPanel p=new JPanel(new BorderLayout(12,16));p.setBackground(CONTENT_BG);JPanel heading=new JPanel();heading.setLayout(new BoxLayout(heading,BoxLayout.Y_AXIS));heading.setOpaque(false);heading.add(label(title,24,TEXT,true));heading.add(Box.createVerticalStrut(5));heading.add(wrappedText(subtitle,13,MUTED,2));p.add(heading,BorderLayout.NORTH);return p;}
     private void setStatus(String text){status.setText(text);authStatus.setText(text);}
     private JPanel tile(String title,String sub,Runnable run){JPanel p=card();p.setLayout(new BoxLayout(p,BoxLayout.Y_AXIS));p.add(label(title,18,TEXT,true));p.add(Box.createVerticalStrut(8));p.add(wrappedText(sub,13,MUTED,2));JButton b=button("Mở",false);b.setAlignmentX(Component.LEFT_ALIGNMENT);b.addActionListener(e->run.run());p.add(Box.createVerticalStrut(12));p.add(b);return p;}
     private void addNav(JPanel nav,String text,Runnable action){ClientTheme.SoftButton b=new ClientTheme.SoftButton(text,SIDEBAR,ClientTheme.NAVY,ClientTheme.BLUE_HOVER,ClientTheme.NAVY);b.setIcon(ClientTheme.navigationIcon(text,ClientTheme.NAVY));b.setIconTextGap(12);b.setHorizontalAlignment(SwingConstants.LEFT);b.setFont(b.getFont().deriveFont(Font.BOLD,15f));b.setAlignmentX(Component.LEFT_ALIGNMENT);b.setPreferredSize(new Dimension(194,42));b.setMaximumSize(new Dimension(Integer.MAX_VALUE,42));b.addActionListener(e->{selectNavigation(text);action.run();});navButtons.put(text,b);nav.add(Box.createVerticalStrut(4));nav.add(b);}
-    private void selectNavigation(String selected){for(var entry:navButtons.entrySet()){boolean active=entry.getKey().equals(selected);Color foreground=active?ClientTheme.TERRACOTTA:ClientTheme.NAVY;JButton b=entry.getValue();if(b instanceof ClientTheme.SoftButton soft)soft.setPalette(active?ClientTheme.CREAM:SIDEBAR,foreground,active?ClientTheme.ORANGE_HOVER:ClientTheme.BLUE_HOVER,foreground);b.setIcon(ClientTheme.navigationIcon(entry.getKey(),foreground));}}
+    private void selectNavigation(String selected){for(var entry:navButtons.entrySet()){boolean active=entry.getKey().equals(selected);Color foreground=Color.BLACK;JButton b=entry.getValue();if(b instanceof ClientTheme.SoftButton soft)soft.setPalette(active?ClientTheme.CREAM:SIDEBAR,foreground,active?ClientTheme.ORANGE_HOVER:ClientTheme.BLUE_HOVER,foreground);b.setIcon(ClientTheme.navigationIcon(entry.getKey(),foreground));}}
     private JPanel base(){JPanel p=new JPanel(new GridBagLayout());p.setBackground(CONTENT_BG);return p;}
     private JPanel card(){return new ClientTheme.CardPanel();}
     private JLabel label(String text,int size,Color color,boolean bold){JLabel l=new JLabel(text);l.setForeground(color);l.setFont(l.getFont().deriveFont(bold?Font.BOLD:Font.PLAIN,(float)size));return l;}
     private JTextArea wrappedText(String text,int size,Color color,int rows){JTextArea area=new JTextArea(text,rows,1);area.setEditable(false);area.setFocusable(false);area.setLineWrap(true);area.setWrapStyleWord(true);area.setOpaque(false);area.setForeground(color);area.setFont(area.getFont().deriveFont(Font.PLAIN,(float)size));area.setBorder(null);area.setAlignmentX(Component.LEFT_ALIGNMENT);area.setMaximumSize(new Dimension(Integer.MAX_VALUE,rows*22));return area;}
-    private JButton button(String text,boolean primary){return primary?new ClientTheme.SoftButton(text,ClientTheme.TERRACOTTA,Color.WHITE,ClientTheme.ORANGE_HOVER,ClientTheme.TERRACOTTA):new ClientTheme.SoftButton(text,Color.WHITE,ClientTheme.NAVY,ClientTheme.BLUE_HOVER,ClientTheme.NAVY);}
+    private int wrappedLineCount(String text,int size,boolean bold,int width){
+        Font base=UIManager.getFont("TextArea.font");if(base==null)base=getFont();
+        FontMetrics metrics=getFontMetrics(base.deriveFont(bold?Font.BOLD:Font.PLAIN,(float)size));int lines=0;
+        for(String paragraph:text.split("\\R",-1)){
+            if(paragraph.isEmpty()){lines++;continue;}
+            int lineWidth=0;
+            for(String word:paragraph.split("\\s+")){
+                if(word.isEmpty())continue;
+                int wordWidth=metrics.stringWidth(word),space=lineWidth==0?0:metrics.stringWidth(" ");
+                if(lineWidth>0&&lineWidth+space+wordWidth<=width){lineWidth+=space+wordWidth;continue;}
+                if(lineWidth>0){lines++;lineWidth=0;}
+                if(wordWidth<=width){lineWidth=wordWidth;continue;}
+                for(int offset=0;offset<word.length();){
+                    int point=word.codePointAt(offset),charWidth=metrics.stringWidth(new String(Character.toChars(point)));
+                    if(lineWidth>0&&lineWidth+charWidth>width){lines++;lineWidth=0;}
+                    lineWidth+=charWidth;offset+=Character.charCount(point);
+                }
+            }
+            lines++;
+        }
+        return Math.max(1,lines);
+    }
+    private JButton button(String text,boolean primary){return primary?new ClientTheme.SoftButton(text,ClientTheme.TERRACOTTA,Color.BLACK,ClientTheme.ORANGE_HOVER,Color.BLACK):new ClientTheme.SoftButton(text,Color.WHITE,Color.BLACK,ClientTheme.BLUE_HOVER,Color.BLACK);}
     private void message(String text,boolean error){JOptionPane.showMessageDialog(this,text,error?"Có lỗi":"VocaClass",error?JOptionPane.ERROR_MESSAGE:JOptionPane.INFORMATION_MESSAGE);}
     private JsonObject object(Response r){return r.data()!=null&&r.data().isJsonObject()?r.data().getAsJsonObject():new JsonObject();}
     private JsonObject object(JsonElement data){return data!=null&&data.isJsonObject()?data.getAsJsonObject():new JsonObject();}
@@ -413,10 +488,115 @@ public final class ClientFrame extends JFrame {
     }
 
     private final class ExamDialog extends JDialog {
-        private final JsonArray questions; private final long examId; private int position; private final JLabel prompt=new JLabel(); private final JPanel options=new JPanel(); private final JButton next=button("Gửi đáp án",true); private final Map<Long,Long> answers=new LinkedHashMap<>();
-        ExamDialog(JFrame owner,JsonObject exam,JsonArray questions){super(owner,"Bài thi VocaClass",true);this.questions=questions;this.examId=num(exam,"examId");setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);addWindowListener(new java.awt.event.WindowAdapter(){@Override public void windowClosed(java.awt.event.WindowEvent e){if(activeExamId==ExamDialog.this.examId)activeExamId=0;}});setSize(600,430);setLocationRelativeTo(owner);getContentPane().setBackground(CONTENT_BG);setLayout(new BorderLayout(12,12));JPanel center=card();center.setLayout(new BoxLayout(center,BoxLayout.Y_AXIS));prompt.setForeground(TEXT);prompt.setFont(prompt.getFont().deriveFont(Font.BOLD,20f));center.add(prompt);center.add(Box.createVerticalStrut(16));options.setOpaque(false);options.setLayout(new BoxLayout(options,BoxLayout.Y_AXIS));center.add(options);add(center,BorderLayout.CENTER);JPanel bottom=new JPanel(new FlowLayout(FlowLayout.RIGHT));bottom.setBackground(CONTENT_BG);JButton finish=button("Nộp bài",false);next.addActionListener(e->submit());finish.addActionListener(e->finish());bottom.add(next);bottom.add(finish);add(bottom,BorderLayout.SOUTH);showQuestion();}
-        private void showQuestion(){if(position>=questions.size())return;JsonObject q=questions.get(position).getAsJsonObject();prompt.setText("Câu "+(position+1)+" / "+questions.size()+"  —  "+str(q,"prompt"));options.removeAll();ButtonGroup group=new ButtonGroup();JsonArray arr=q.getAsJsonArray("options");if(arr!=null)for(JsonElement e:arr){JsonObject option=e.getAsJsonObject();JRadioButton radio=new JRadioButton(str(option,"text"));radio.setOpaque(false);radio.setForeground(TEXT);radio.putClientProperty("answerId",num(option,"answerId"));group.add(radio);options.add(radio);}options.revalidate();options.repaint();next.setText(position==questions.size()-1?"Gửi đáp án cuối":"Gửi đáp án");}
-        private void submit(){long selected=0;for(Component c:options.getComponents())if(c instanceof JRadioButton b&&b.isSelected())selected=(long)b.getClientProperty("answerId");if(selected==0){message("Chọn một phương án trước khi gửi.",true);return;}final long selectedAnswer=selected;JsonObject q=questions.get(position).getAsJsonObject();long qid=num(q,"questionId");call("EXAM_ANSWER",Map.of("examId",examId,"questionId",qid,"answerId",selectedAnswer),r->{if(r.success()){answers.put(qid,selectedAnswer);position++;if(position<questions.size())showQuestion();else finish();}});}
-        private void finish(){call("EXAM_FINISH",Map.of("examId",examId),r->{if(r.success()){JsonObject d=object(r);JsonObject own=d.has("ownResult")?d.getAsJsonObject("ownResult"):new JsonObject();activeExamId=0;JOptionPane.showMessageDialog(this,"Điểm của bạn: "+num(own,"score")+" / 100\n"+r.message());dispose();if(d.has("results"))showLeaderboard(d);else showHistory();}else message(r.message(),true);});}
+        private final JsonArray questions;
+        private final long examId;
+        private final JPanel questionCard=card(), options=new JPanel();
+        private final JTextArea prompt=new JTextArea();
+        private final JLabel countdownLabel=label("10:00",16,TEXT,true), examStatus=new JLabel(" ");
+        private final JButton next=button("Gửi đáp án",true), finishButton=button("Nộp bài",false);
+        private final JScrollPane questionScroll;
+        private final Map<Long,Long> answers=new LinkedHashMap<>();
+        private int position;
+        private long selectedAnswerId;
+        private long deadlineNanos;
+        private boolean finishing;
+        private java.util.concurrent.CompletableFuture<Response> currentAnswerSave;
+        private final javax.swing.Timer countdownTimer=new javax.swing.Timer(250,event->updateCountdown());
+
+        ExamDialog(JFrame owner,JsonObject exam,JsonArray questions){
+            super(owner,"Bài thi VocaClass",true);
+            this.questions=questions;this.examId=num(exam,"examId");
+            long remainingMillis=num(exam,"remainingMillis");
+            if(remainingMillis<=0)remainingMillis=Math.max(1,num(exam,"durationSeconds"))*1000L;
+            deadlineNanos=System.nanoTime()+remainingMillis*1_000_000L;
+            setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+            addWindowListener(new java.awt.event.WindowAdapter(){@Override public void windowClosed(java.awt.event.WindowEvent e){countdownTimer.stop();if(activeExamId==ExamDialog.this.examId)activeExamId=0;}});
+            setLayout(new BorderLayout(10,10));getContentPane().setBackground(CONTENT_BG);
+            JPanel top=new JPanel(new BorderLayout());top.setOpaque(false);top.add(label("Câu hỏi bài thi",16,TEXT,true),BorderLayout.WEST);
+            JPanel clockPanel=new JPanel(new FlowLayout(FlowLayout.RIGHT,6,0));clockPanel.setOpaque(false);clockPanel.add(label("Còn lại",13,MUTED,false));clockPanel.add(countdownLabel);top.add(clockPanel,BorderLayout.EAST);
+            questionCard.setLayout(new BoxLayout(questionCard,BoxLayout.Y_AXIS));questionCard.setBorder(new EmptyBorder(16,18,16,18));
+            prompt.setEditable(false);prompt.setFocusable(false);prompt.setLineWrap(true);prompt.setWrapStyleWord(true);prompt.setOpaque(false);prompt.setForeground(TEXT);prompt.setFont(prompt.getFont().deriveFont(Font.BOLD,20f));prompt.setBorder(null);prompt.setAlignmentX(Component.LEFT_ALIGNMENT);
+            options.setOpaque(false);options.setLayout(new BoxLayout(options,BoxLayout.Y_AXIS));options.setAlignmentX(Component.LEFT_ALIGNMENT);
+            questionCard.add(prompt);questionCard.add(Box.createVerticalStrut(12));questionCard.add(options);
+            questionScroll=new JScrollPane(questionCard,ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);questionScroll.setBorder(BorderFactory.createEmptyBorder());questionScroll.getViewport().setBackground(CONTENT_BG);
+            JPanel bottom=new JPanel(new BorderLayout(8,0));bottom.setOpaque(false);examStatus.setForeground(MUTED);bottom.add(examStatus,BorderLayout.CENTER);JPanel actions=new JPanel(new FlowLayout(FlowLayout.RIGHT,8,0));actions.setOpaque(false);actions.add(next);actions.add(finishButton);bottom.add(actions,BorderLayout.EAST);
+            JPanel body=new JPanel(new BorderLayout(0,10));body.setOpaque(false);body.setBorder(new EmptyBorder(12,14,12,14));body.add(top,BorderLayout.NORTH);body.add(questionScroll,BorderLayout.CENTER);body.add(bottom,BorderLayout.SOUTH);setContentPane(body);
+            next.addActionListener(e->submit());finishButton.addActionListener(e->finish(false));
+            showQuestion();updateDialogSize();
+            countdownTimer.start();updateCountdown();
+            setLocationRelativeTo(owner);
+        }
+
+        private void showQuestion(){
+            if(position>=questions.size())return;
+            JsonObject question=questions.get(position).getAsJsonObject();
+            String promptText="Câu "+(position+1)+" / "+questions.size()+"  —  "+str(question,"prompt");
+            int promptRows=wrappedLineCount(promptText,20,true,520);prompt.setRows(promptRows);prompt.setText(promptText);prompt.setMaximumSize(new Dimension(Integer.MAX_VALUE,promptRows*26));
+            selectedAnswerId=0;currentAnswerSave=null;options.removeAll();ButtonGroup group=new ButtonGroup();JsonArray choices=question.getAsJsonArray("options");
+            if(choices!=null)for(JsonElement element:choices){
+                JsonObject choice=element.getAsJsonObject();long answerId=num(choice,"answerId");String text=str(choice,"text");
+                JRadioButton radio=new JRadioButton();radio.setOpaque(false);radio.setForeground(TEXT);radio.setToolTipText(text);radio.putClientProperty("answerId",answerId);group.add(radio);
+                int rows=wrappedLineCount(text,14,false,500);JTextArea wrapped=wrappedText(text,14,TEXT,rows);wrapped.setToolTipText(text);wrapped.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                JPanel row=new JPanel(new BorderLayout(8,0));row.setOpaque(false);row.setAlignmentX(Component.LEFT_ALIGNMENT);row.add(radio,BorderLayout.WEST);row.add(wrapped,BorderLayout.CENTER);row.setMaximumSize(new Dimension(Integer.MAX_VALUE,Math.max(28,rows*22)));
+                java.awt.event.ActionListener select=event->{radio.setSelected(true);selectedAnswerId=answerId;saveSelectedAnswer(question,answerId);};radio.addActionListener(select);
+                wrapped.addMouseListener(new java.awt.event.MouseAdapter(){@Override public void mousePressed(java.awt.event.MouseEvent event){radio.doClick();}});
+                options.add(row);options.add(Box.createVerticalStrut(7));
+            }
+            next.setEnabled(true);finishButton.setEnabled(true);next.setText(position==questions.size()-1?"Gửi đáp án cuối":"Gửi đáp án");
+            options.revalidate();options.repaint();questionCard.revalidate();questionCard.repaint();updateDialogSize();questionScroll.getVerticalScrollBar().setValue(0);
+        }
+
+        private void saveSelectedAnswer(JsonObject question,long answerId){
+            long questionId=num(question,"questionId");
+            currentAnswerSave=connection.request("EXAM_ANSWER",Map.of("examId",examId,"questionId",questionId,"answerId",answerId));
+            currentAnswerSave.whenComplete((response,error)->SwingUtilities.invokeLater(()->{
+                if(error==null&&response!=null&&response.success()){answers.put(questionId,answerId);examStatus.setText("Đáp án đã được Server lưu.");}
+                else examStatus.setText("Đáp án chưa được xác nhận bởi Server.");
+            }));
+        }
+
+        private void submit(){
+            if(finishing||selectedAnswerId==0){if(selectedAnswerId==0)message("Chọn một phương án trước khi gửi.",true);return;}
+            next.setEnabled(false);finishButton.setEnabled(false);setAnswerOptionsEnabled(false);examStatus.setText("Đang lưu đáp án...");
+            java.util.concurrent.CompletableFuture<Response> saved=currentAnswerSave;
+            if(saved==null){JsonObject question=questions.get(position).getAsJsonObject();saveSelectedAnswer(question,selectedAnswerId);saved=currentAnswerSave;}
+            saved.whenComplete((response,error)->SwingUtilities.invokeLater(()->{
+                if(error!=null||response==null||!response.success()){next.setEnabled(true);finishButton.setEnabled(true);setAnswerOptionsEnabled(true);examStatus.setText("Không lưu được đáp án. Hãy thử lại trước khi hết giờ.");return;}
+                position++;if(position<questions.size())showQuestion();else finish(false);
+            }));
+        }
+
+        private void setAnswerOptionsEnabled(boolean enabled){
+            for(Component component:options.getComponents())if(component instanceof JPanel row&&row.getComponentCount()>0&&row.getComponent(0) instanceof JRadioButton radio)radio.setEnabled(enabled);
+        }
+
+        private void updateDialogSize(){
+            questionCard.setSize(new Dimension(570,Short.MAX_VALUE));Dimension contentSize=questionCard.getPreferredSize();
+            int screenHeight=Toolkit.getDefaultToolkit().getScreenSize().height;int maxViewport=Math.max(180,Math.min(500,screenHeight-250));
+            int viewportHeight=Math.max(150,Math.min(contentSize.height+8,maxViewport));questionScroll.setPreferredSize(new Dimension(590,viewportHeight));
+            pack();setSize(640,Math.min(screenHeight-60,Math.max(300,getPreferredSize().height)));
+        }
+
+        private void updateCountdown(){
+            long left=deadlineNanos-System.nanoTime();long seconds=left<=0?0:(left+999_999_999L)/1_000_000_000L;
+            countdownLabel.setText(String.format(Locale.ROOT,"%02d:%02d",seconds/60,seconds%60));
+            countdownLabel.setForeground(Color.BLACK);
+            if(left<=0&&!finishing){countdownTimer.stop();countdownLabel.setText("00:00");examStatus.setText("Hết giờ — đang tự động nộp bài...");finish(true);}
+        }
+
+        private void finish(boolean timedOut){
+            if(finishing)return;finishing=true;next.setEnabled(false);finishButton.setEnabled(false);setAnswerOptionsEnabled(false);countdownTimer.stop();
+            java.util.concurrent.CompletableFuture<Response> lastSave=currentAnswerSave;
+            if(lastSave==null)lastSave=java.util.concurrent.CompletableFuture.completedFuture(null);
+            lastSave.whenComplete((saved,error)->connection.request("EXAM_FINISH",Map.of("examId",examId)).whenComplete((response,finishError)->SwingUtilities.invokeLater(()->{
+                if(finishError!=null||response==null||!response.success()){
+                    finishing=false;finishButton.setEnabled(true);finishButton.setText("Thử nộp lại");examStatus.setText("Chưa nhận được kết quả từ Server. Có thể thử nộp lại.");return;
+                }
+                JsonObject data=object(response);JsonObject own=data.has("ownResult")?data.getAsJsonObject("ownResult"):new JsonObject();activeExamId=0;
+                String prefix=timedOut?"Hết giờ. Bài thi đã được tự động nộp.\n":"";
+                JOptionPane.showMessageDialog(this,prefix+"Điểm của bạn: "+num(own,"score")+" / 100\n"+response.message(),"Kết quả bài thi",JOptionPane.INFORMATION_MESSAGE);
+                dispose();if(data.has("results"))showLeaderboard(data);else showHistory();
+            })));
+        }
     }
 }

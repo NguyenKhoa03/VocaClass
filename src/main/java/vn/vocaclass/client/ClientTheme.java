@@ -20,13 +20,13 @@ import java.util.Locale;
 
 /** Client-only palette and reusable Swing surfaces. The Server keeps its separate theme. */
 public final class ClientTheme {
-    public static final Color NAVY = new Color(0x1e2d4c);
+    public static final Color NAVY = Color.BLACK;
     public static final Color CREAM = new Color(0xfdeee6);
     public static final Color TERRACOTTA = new Color(0xc2481c);
     public static final Color ORANGE_HOVER = new Color(0xfbdccb);
     public static final Color BLUE_HOVER = new Color(0xe9f1f8);
-    public static final Color SLATE = new Color(0x5d6a7e);
-    public static final Color SECONDARY_BLUE = new Color(0x2f6fae);
+    public static final Color SLATE = Color.BLACK;
+    public static final Color SECONDARY_BLUE = Color.BLACK;
     public static final Color LIGHT_BLUE = new Color(0xe3edf7);
     public static final Color CONTENT = new Color(0xf6f8fb);
     public static final Color CARD = Color.WHITE;
@@ -55,8 +55,8 @@ public final class ClientTheme {
         UIManager.put("Panel.background", CONTENT);
         UIManager.put("Label.foreground", NAVY);
         UIManager.put("Button.background", TERRACOTTA);
-        UIManager.put("Button.foreground", Color.WHITE);
-        UIManager.put("Button.disabledText", SLATE);
+        UIManager.put("Button.foreground", Color.BLACK);
+        UIManager.put("Button.disabledText", Color.BLACK);
         UIManager.put("TextField.background", CARD);
         UIManager.put("TextField.foreground", NAVY);
         UIManager.put("TextField.caretForeground", NAVY);
@@ -68,12 +68,22 @@ public final class ClientTheme {
         UIManager.put("PasswordField.border", BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(BORDER, 1, true), new EmptyBorder(6, 10, 6, 10)));
         UIManager.put("TextArea.background", CARD);
-        UIManager.put("TextArea.foreground", NAVY);
-        UIManager.put("TextArea.caretForeground", NAVY);
+        UIManager.put("TextArea.foreground", Color.BLACK);
+        UIManager.put("TextArea.caretForeground", Color.BLACK);
+        UIManager.put("TextPane.foreground", Color.BLACK);
+        UIManager.put("TextPane.caretForeground", Color.BLACK);
+        UIManager.put("EditorPane.foreground", Color.BLACK);
+        UIManager.put("EditorPane.caretForeground", Color.BLACK);
+        UIManager.put("FormattedTextField.foreground", Color.BLACK);
+        UIManager.put("CheckBox.foreground", Color.BLACK);
+        UIManager.put("RadioButton.foreground", Color.BLACK);
+        UIManager.put("ToggleButton.foreground", Color.BLACK);
         UIManager.put("ComboBox.background", CARD);
-        UIManager.put("ComboBox.foreground", NAVY);
+        UIManager.put("ComboBox.foreground", Color.BLACK);
+        UIManager.put("ComboBox.selectionForeground", Color.BLACK);
         UIManager.put("List.background", CARD);
-        UIManager.put("List.foreground", NAVY);
+        UIManager.put("List.foreground", Color.BLACK);
+        UIManager.put("List.selectionForeground", Color.BLACK);
         UIManager.put("ScrollPane.background", CONTENT);
         UIManager.put("Viewport.background", CONTENT);
         UIManager.put("Table.background", CARD);
@@ -81,9 +91,15 @@ public final class ClientTheme {
         UIManager.put("Table.selectionBackground", LIGHT_BLUE);
         UIManager.put("Table.selectionForeground", NAVY);
         UIManager.put("TableHeader.background", LIGHT_BLUE);
-        UIManager.put("TableHeader.foreground", NAVY);
+        UIManager.put("TableHeader.foreground", Color.BLACK);
+        UIManager.put("ToolTip.foreground", Color.BLACK);
+        UIManager.put("Spinner.foreground", Color.BLACK);
+        UIManager.put("TabbedPane.foreground", Color.BLACK);
+        UIManager.put("TabbedPane.selectedForeground", Color.BLACK);
         UIManager.put("OptionPane.background", CARD);
-        UIManager.put("OptionPane.messageForeground", NAVY);
+        UIManager.put("OptionPane.foreground", Color.BLACK);
+        UIManager.put("OptionPane.messageForeground", Color.BLACK);
+        UIManager.put("OptionPane.buttonForeground", Color.BLACK);
         UIManager.put("TitledBorder.titleColor", NAVY);
     }
 

@@ -15,17 +15,22 @@ public final class ServerLoginFrame extends JFrame {
     private static final Color PANEL = Color.WHITE;
     private static final Color BLUE = Color.BLACK;
     private final TcpServer server;
+    private final HttpsApiServer httpsApi;
     private final ConnectionRegistry registry;
+    private final ExamExpiryMonitor expiryMonitor;
     private final JTextField username = new JTextField(AppConfig.value("ADMIN_USERNAME", "admin"), 22);
     private final JPasswordField password = new JPasswordField(22);
     private final JLabel status = new JLabel(" ");
     private final JButton login = new JButton("Đăng nhập Admin");
     private java.util.function.Consumer<UserPrincipal> authenticated = ignored -> { };
 
-    public ServerLoginFrame(TcpServer server, ConnectionRegistry registry) {
+    public ServerLoginFrame(TcpServer server, HttpsApiServer httpsApi, ConnectionRegistry registry,
+                           ExamExpiryMonitor expiryMonitor) {
         super("VocaClass — Admin Login");
         this.server = server;
+        this.httpsApi = httpsApi;
         this.registry = registry;
+        this.expiryMonitor = expiryMonitor;
         setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
         setSize(470, 370);
         setResizable(false);
@@ -65,6 +70,8 @@ public final class ServerLoginFrame extends JFrame {
 
         addWindowListener(new java.awt.event.WindowAdapter() {
             @Override public void windowClosing(java.awt.event.WindowEvent event) {
+                expiryMonitor.close();
+                httpsApi.close();
                 server.close();
                 dispose();
             }

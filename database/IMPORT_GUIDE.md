@@ -8,6 +8,7 @@
    - `05_seed_dictionary_questions.sql` (tạo bộ câu hỏi từ từ vựng đã nhập)
    - `06_add_vocabulary_cefr.sql` (migration an toàn, có thể chạy lại)
    - `07_seed_oxford_5000.sql` (thêm bộ CSV được cung cấp; khoảng 4.978 headword sau khi gộp mục trùng)
+   - `08_add_room_exam_duration.sql` (nếu database đã được tạo trước thay đổi này; thêm thời lượng thi theo phòng và giữ phòng cũ ở mặc định 10 phút)
 2. Không cần file SQL seed Admin riêng: tài khoản Admin được Server tạo lần đầu khi mở màn hình đăng nhập; mật khẩu mặc định là `admin` / `123` (hoặc giá trị `ADMIN_USERNAME` / `ADMIN_PASSWORD` trong `config/server.env`) và chỉ lưu BCrypt. Sau khi vào console có thể đổi mật khẩu Admin.
 3. Kiểm tra dữ liệu bằng:
 
@@ -28,6 +29,6 @@ GROUP BY cefr_level ORDER BY cefr_level;
 
 Database được tạo mới độc lập tên `vocaclass_db`; các file này không DROP database/bảng, không xóa nội dung hiện tại. Seed từ vựng dùng `INSERT IGNORE` và bỏ qua headword đã có. Không chạy bất kỳ file nào trên DB hiện có nếu chưa chọn schema đích rõ ràng.
 
-Nếu database đã có các bảng, chỉ cần chạy `06_add_vocabulary_cefr.sql` rồi `07_seed_oxford_5000.sql`. Migration chỉ thêm cột CEFR nếu cột chưa có. Seed tạo một category riêng, không thay thế từ vựng cũ; các mục thiếu nghĩa trong CSV được lưu `ARCHIVED` để không xuất hiện như mục từ chưa hoàn chỉnh. Bản CSV có 22 dòng trùng headword được gộp theo từ, từ loại, nghĩa và CEFR.
+Nếu database đã có các bảng, chỉ cần chạy những migration cần thiết: `06_add_vocabulary_cefr.sql`, `07_seed_oxford_5000.sql` nếu chưa seed CSV, và `08_add_room_exam_duration.sql` để bật giới hạn thời gian theo phòng. Migration 08 chỉ thêm cột nếu cột chưa có và giữ phòng cũ ở mặc định 10 phút. Seed 07 tạo một category riêng, không thay thế từ vựng cũ; các mục thiếu nghĩa trong CSV được lưu `ARCHIVED` để không xuất hiện như mục từ chưa hoàn chỉnh. Bản CSV có 22 dòng trùng headword được gộp theo từ, từ loại, nghĩa và CEFR.
 
 Server đọc thông số từ biến môi trường, hoặc `config/server.env` được tạo bằng cách sao chép `config/server.env.example`. Tài khoản MySQL chỉ được cấu hình phía Server; Client không kết nối trực tiếp database. Nếu tài khoản Admin cũ còn dùng đúng mật khẩu khởi tạo trước đây `ChangeMe-Local-Only`, lần bootstrap tiếp theo sẽ chuyển hash của riêng tài khoản đó sang mật khẩu cấu hình mới; mật khẩu Admin đã đổi sẽ được giữ nguyên.

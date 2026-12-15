@@ -44,6 +44,7 @@ public final class ApplicationService implements TcpServer.RequestHandler {
             case "EXAM_START" -> startExam(peer, request, data);
             case "EXAM_ANSWER" -> submitAnswer(peer, request, data);
             case "EXAM_FINISH" -> finishExam(peer, request, data);
+            case "EXAM_LEADERBOARD" -> examLeaderboard(peer, request, data);
             case "VOCABULARY_SEARCH", "MY_HISTORY" -> Protocol.failure(request.requestId(), "Tra cứu từ vựng và lịch sử chỉ được gửi qua HTTPS API.");
             case "DEVICE_NAME" -> setDeviceName(peer, request, data);
             default -> Protocol.failure(request.requestId(), "Hành động không được hỗ trợ.");
@@ -74,7 +75,7 @@ public final class ApplicationService implements TcpServer.RequestHandler {
         UserPrincipal user = requireUser(peer);
         Map<String, Object> room = rooms.create(user.userId(), Json.string(data, "name"),
                 Json.boundedInt(data, "maxMembers", 2, 200, 50), Json.boundedInt(data, "questionCount", 1, 100, 4),
-                Json.optionalString(data, "password"));
+                Json.boundedInt(data, "durationSeconds", 60, 7200, 600), Json.optionalString(data, "password"));
         long roomId = ((Number) room.get("roomId")).longValue();
         peer.joinedRooms().add(roomId);
         connections.broadcastAll("ROOMS_CHANGED", Map.of("roomId", roomId));
@@ -96,7 +97,8 @@ public final class ApplicationService implements TcpServer.RequestHandler {
         long roomId = Json.positiveLong(data, "roomId");
         rooms.updateRoom(roomId, user.userId(), user.isAdmin(), Json.string(data, "name"),
                 Json.boundedInt(data, "maxMembers", 2, 200, 50),
-                Json.boundedInt(data, "questionCount", 1, 100, 4));
+                Json.boundedInt(data, "questionCount", 1, 100, 4),
+                data.has("durationSeconds") ? Json.boundedInt(data, "durationSeconds", 60, 7200, 600) : 0);
         connections.broadcastAll("ROOMS_CHANGED", Map.of("roomId", roomId));
         return Protocol.success(request.requestId(), "Đã cập nhật phòng.", rooms.room(roomId));
     }
@@ -133,8 +135,7 @@ public final class ApplicationService implements TcpServer.RequestHandler {
     private Response startExam(ClientPeer peer, Request request, com.google.gson.JsonObject data) throws Exception {
         UserPrincipal user = requireUser(peer);
         long roomId = Json.positiveLong(data, "roomId");
-        int duration = Json.boundedInt(data, "durationSeconds", 30, 7200, 600);
-        Map<String, Object> launch = exams.start(user.userId(), roomId, duration);
+        Map<String, Object> launch = exams.start(user.userId(), roomId);
         connections.broadcastRoom(roomId, "EXAM_STARTED", launch);
         connections.broadcastAll("ROOMS_CHANGED", Map.of("roomId", roomId));
         return Protocol.success(request.requestId(), "Bài thi chung đã bắt đầu.", launch);
@@ -157,6 +158,12 @@ public final class ApplicationService implements TcpServer.RequestHandler {
         }
         return Protocol.success(request.requestId(), Boolean.TRUE.equals(result.get("complete"))
                 ? "Đã hoàn thành bài thi." : "Đã lưu kết quả, đang chờ thành viên khác.", result);
+    }
+
+    private Response examLeaderboard(ClientPeer peer, Request request, com.google.gson.JsonObject data) throws Exception {
+        UserPrincipal user = requireUser(peer);
+        Map<String, Object> leaderboard = exams.leaderboardForUser(user.userId(), Json.positiveLong(data, "examId"));
+        return Protocol.success(request.requestId(), "Đã tải xếp hạng bài thi.", leaderboard);
     }
 
     private Response setDeviceName(ClientPeer peer, Request request, com.google.gson.JsonObject data) throws AppException {

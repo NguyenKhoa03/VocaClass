@@ -116,6 +116,7 @@ CREATE TABLE IF NOT EXISTS rooms (
   name VARCHAR(120) NOT NULL,
   max_members SMALLINT UNSIGNED NOT NULL DEFAULT 50,
   question_count SMALLINT UNSIGNED NOT NULL DEFAULT 4,
+  exam_duration_seconds INT UNSIGNED NOT NULL DEFAULT 600,
   password_hash VARCHAR(100) NULL,
   status ENUM('OPEN', 'PLAYING', 'CLOSED') NOT NULL DEFAULT 'OPEN',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -126,6 +127,7 @@ CREATE TABLE IF NOT EXISTS rooms (
   KEY idx_rooms_owner_created (created_by, created_at),
   CONSTRAINT chk_rooms_capacity CHECK (max_members BETWEEN 2 AND 200),
   CONSTRAINT chk_rooms_question_count CHECK (question_count BETWEEN 1 AND 100),
+  CONSTRAINT chk_rooms_exam_duration CHECK (exam_duration_seconds BETWEEN 60 AND 7200),
   CONSTRAINT fk_rooms_creator FOREIGN KEY (created_by) REFERENCES users (user_id)
     ON UPDATE RESTRICT ON DELETE RESTRICT
 ) ENGINE=InnoDB;

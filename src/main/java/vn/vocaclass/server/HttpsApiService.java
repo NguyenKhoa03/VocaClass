@@ -38,12 +38,16 @@ public final class HttpsApiService implements HttpsApiServer.Handler {
     @FunctionalInterface public interface StudyHistory {
         List<Map<String,Object>> history(long userId) throws SQLException;
     }
+    @FunctionalInterface public interface ExamReview {
+        Map<String,Object> review(long userId, long examId) throws SQLException, AppException;
+    }
 
     private final AccountStore accounts;
     private final LoginRecorder loginHistory;
     private final VocabularySearch vocabulary;
     private final VocabularyWordLookup vocabularyWordLookup;
     private final StudyHistory studyHistory;
+    private final ExamReview examReview;
     private final ConnectionRegistry connections;
 
     public HttpsApiService(UserDao users, LoginHistoryDao loginHistory, VocabularyDao vocabulary,
@@ -62,20 +66,28 @@ public final class HttpsApiService implements HttpsApiServer.Handler {
             @Override public List<Map<String, Object>> search(String query, String cefrLevel, int limit) throws SQLException {
                 return vocabulary.search(query, cefrLevel, limit);
             }
-        }, vocabulary::findExactWords, exams::historyForUser, connections);
+        }, vocabulary::findExactWords, exams::historyForUser, exams::reviewForUser, connections);
     }
 
     public HttpsApiService(AccountStore accounts, LoginRecorder loginHistory, VocabularySearch vocabulary,
                            StudyHistory studyHistory, ConnectionRegistry connections) {
-        this(accounts, loginHistory, vocabulary, words -> List.of(), studyHistory, connections);
+        this(accounts, loginHistory, vocabulary, words -> List.of(), studyHistory,
+                (userId, examId) -> { throw new SQLException("Exam review storage is not configured."); }, connections);
     }
 
     public HttpsApiService(AccountStore accounts, LoginRecorder loginHistory, VocabularySearch vocabulary,
                            VocabularyWordLookup vocabularyWordLookup, StudyHistory studyHistory,
                            ConnectionRegistry connections) {
+        this(accounts, loginHistory, vocabulary, vocabularyWordLookup, studyHistory,
+                (userId, examId) -> { throw new SQLException("Exam review storage is not configured."); }, connections);
+    }
+
+    public HttpsApiService(AccountStore accounts, LoginRecorder loginHistory, VocabularySearch vocabulary,
+                           VocabularyWordLookup vocabularyWordLookup, StudyHistory studyHistory,
+                           ExamReview examReview, ConnectionRegistry connections) {
         this.accounts=accounts; this.loginHistory=loginHistory; this.vocabulary=vocabulary;
         this.vocabularyWordLookup=vocabularyWordLookup;
-        this.studyHistory=studyHistory; this.connections=connections;
+        this.studyHistory=studyHistory; this.examReview=examReview; this.connections=connections;
     }
 
     @Override public HttpsApiServer.ApiResult handle(String method, String path, InetAddress remoteAddress,
@@ -89,6 +101,7 @@ public final class HttpsApiService implements HttpsApiServer.Handler {
             case "/api/v1/vocabulary/search" -> searchVocabulary(body, remoteAddress);
             case "/api/v1/vocabulary/lesson" -> vocabularyLesson(body, remoteAddress);
             case "/api/v1/study/history" -> history(body, remoteAddress);
+            case "/api/v1/study/review" -> review(body, remoteAddress);
             default -> throw new HttpsApiServer.ApiException(404, "Không tìm thấy HTTPS API endpoint.");
         };
     }
@@ -149,6 +162,12 @@ public final class HttpsApiService implements HttpsApiServer.Handler {
     private HttpsApiServer.ApiResult history(JsonObject body, InetAddress remoteAddress) throws Exception {
         UserPrincipal user = requireUser(Json.string(body, "connectionId"), remoteAddress);
         return HttpsApiServer.ApiResult.ok("Lịch sử học tập qua HTTPS.", Map.of("items", studyHistory.history(user.userId())));
+    }
+
+    private HttpsApiServer.ApiResult review(JsonObject body, InetAddress remoteAddress) throws Exception {
+        UserPrincipal user = requireUser(Json.string(body, "connectionId"), remoteAddress);
+        long examId = Json.positiveLong(body, "examId");
+        return HttpsApiServer.ApiResult.ok("Chi tiết lần thi đã lưu.", examReview.review(user.userId(), examId));
     }
 
     private UserPrincipal requireUser(String connectionId, InetAddress remoteAddress) throws Exception {

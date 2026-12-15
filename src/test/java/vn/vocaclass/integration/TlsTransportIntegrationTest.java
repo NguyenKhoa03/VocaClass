@@ -50,6 +50,7 @@ class TlsTransportIntegrationTest {
             }
         };
         String[] searchedCefr = {""};
+        long[] reviewedUserId = {0};
         HttpsApiService apiService = new HttpsApiService(fakeAccounts, (userId, ip, port, device, connectedAt) -> "test-login-history",
                 new HttpsApiService.VocabularySearch() {
                     @Override public List<Map<String, Object>> search(String query, int limit) {
@@ -61,7 +62,11 @@ class TlsTransportIntegrationTest {
                     }
                 },
                 words -> List.of(Map.of("word", "book", "meaningVi", "sách")),
-                userId -> List.of(Map.of("title", "Test exam", "score", 90)), registry);
+                userId -> List.of(Map.of("title", "Test exam", "score", 90)),
+                (userId, examId) -> {
+                    reviewedUserId[0] = userId;
+                    return Map.of("examId", examId, "questions", List.of(Map.of("questionId", 5, "outcome", "UNANSWERED")));
+                }, registry);
         HttpsApiServer https = new HttpsApiServer(apiService);
         ClientConnection tcpClient = new ClientConnection();
         try {
@@ -120,6 +125,13 @@ class TlsTransportIntegrationTest {
             var history = apiClient.post("/api/v1/study/history", lookupRequest);
             assertTrue(history.success());
             assertEquals(90, history.data().getAsJsonObject().getAsJsonArray("items").get(0).getAsJsonObject().get("score").getAsInt());
+            JsonObject reviewRequest = lookupRequest.deepCopy(); reviewRequest.addProperty("examId", 1234);
+            var review = apiClient.post("/api/v1/study/review", reviewRequest);
+            assertTrue(review.success());
+            assertEquals(42, reviewedUserId[0]);
+            assertEquals(1234, review.data().getAsJsonObject().get("examId").getAsLong());
+            assertEquals("UNANSWERED", review.data().getAsJsonObject().getAsJsonArray("questions")
+                    .get(0).getAsJsonObject().get("outcome").getAsString());
         } finally {
             tcpClient.close(); https.close(); tcp.close();
         }

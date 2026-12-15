@@ -3,6 +3,7 @@ package vn.vocaclass.server;
 import vn.vocaclass.server.dao.*;
 import vn.vocaclass.server.model.ConnectionSnapshot;
 import vn.vocaclass.common.AppTheme;
+import vn.vocaclass.common.ConfirmDialog;
 import vn.vocaclass.common.DateTimeFormats;
 
 import javax.swing.*;
@@ -24,24 +25,30 @@ public final class ServerFrame extends JFrame {
     private final JLabel counts = new JLabel("Đang tải số liệu…");
     private final DefaultTableModel connectionsModel = model("IP", "Port", "Tài khoản", "Tên hiển thị", "Trạng thái", "Kết nối lúc");
     private final DefaultTableModel usersModel = model("ID", "Username", "Email", "Tên hiển thị", "Trạng thái", "Kết nối", "Ngày tạo");
-    private final DefaultTableModel roomsModel = model("Mã", "Tên phòng", "Chủ phòng", "Thành viên", "Câu hỏi", "Tối đa", "Trạng thái");
+    private final DefaultTableModel roomsModel = model("Mã", "Tên phòng", "Chủ phòng", "Thành viên", "Câu hỏi", "Thời gian (phút)", "Tối đa", "Trạng thái");
     private final DefaultTableModel historyModel = model("Bài thi", "Tài khoản", "Điểm", "Trạng thái", "Bắt đầu");
     private final LoginHistoryDao loginDao = new LoginHistoryDao();
     private final RoomDao roomDao = new RoomDao();
-    private final java.util.concurrent.atomic.AtomicBoolean checkingExpiry = new java.util.concurrent.atomic.AtomicBoolean();
     private final UserDao userDao = new UserDao();
     private final String adminUsername;
     private volatile boolean adminReady;
     private final Timer refreshTimer;
     private JButton serverToggle;
+    private final ExamExpiryMonitor expiryMonitor;
 
-    public ServerFrame(TcpServer server, HttpsApiServer httpsApi, ConnectionRegistry registry, vn.vocaclass.server.model.UserPrincipal admin) {
+    public ServerFrame(TcpServer server, HttpsApiServer httpsApi, ConnectionRegistry registry,
+                       ExamExpiryMonitor expiryMonitor, vn.vocaclass.server.model.UserPrincipal admin) {
         super("VocaClass — Server Console"); this.server = server; this.httpsApi = httpsApi; this.registry = registry;
+        this.expiryMonitor = expiryMonitor;
         if (admin == null || !admin.isAdmin()) throw new IllegalArgumentException("Server Console requires an authenticated Admin.");
         this.adminUsername = admin.username(); this.adminReady = true;
         setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE); setSize(1060, 700); setMinimumSize(new Dimension(850, 560)); setLocationRelativeTo(null);
         getContentPane().setBackground(Color.WHITE); setLayout(new BorderLayout(12, 12));
         add(header(), BorderLayout.NORTH);
+        if (server.isRunning() && httpsApi.isRunning()) {
+            serverState.setText("● TCP/TLS :" + server.listeningPort() + "  •  HTTPS :" + httpsApi.listeningPort());
+            serverToggle.setText("Dừng Server");
+        }
         JTabbedPane tabs = new JTabbedPane();
         tabs.addTab("Tổng quan", overview());
         tabs.addTab("Kết nối Client", tablePanel(connectionsModel));
@@ -50,8 +57,8 @@ public final class ServerFrame extends JFrame {
         tabs.addTab("Lịch sử thi", tablePanel(historyModel));
         add(tabs, BorderLayout.CENTER);
         registry.setListener(snapshot -> SwingUtilities.invokeLater(() -> updateConnections(snapshot)));
-        refreshTimer = new Timer(3000, event -> { refreshAll(); expireExams(); }); refreshTimer.start();
-        addWindowListener(new java.awt.event.WindowAdapter() { @Override public void windowClosing(java.awt.event.WindowEvent e) { refreshTimer.stop(); httpsApi.close(); server.close(); dispose(); } });
+        refreshTimer = new Timer(3000, event -> refreshAll()); refreshTimer.start();
+        addWindowListener(new java.awt.event.WindowAdapter() { @Override public void windowClosing(java.awt.event.WindowEvent e) { refreshTimer.stop(); expiryMonitor.close(); httpsApi.close(); server.close(); dispose(); } });
         refreshAll();
         SwingUtilities.invokeLater(() -> {
             if (isDisplayable() && serverToggle != null && !server.isRunning() && !httpsApi.isRunning()) toggleServer(serverToggle);
@@ -108,6 +115,7 @@ public final class ServerFrame extends JFrame {
             server.start(port, tls);
             try { httpsApi.start(httpsPort, tls); }
             catch (Exception exception) { server.stop(); throw exception; }
+            expiryMonitor.start();
             serverState.setText("● TCP/TLS :" + server.listeningPort() + "  •  HTTPS :" + httpsApi.listeningPort());
             serverState.setForeground(Color.BLACK); button.setText("Dừng Server");
         } catch (Exception ex) {
@@ -153,14 +161,9 @@ public final class ServerFrame extends JFrame {
         } protected void done() { try { counts.setText(get()); } catch(Exception ex) { counts.setText("Không đọc được thống kê MySQL."); } } }.execute();
         loadUsers(""); loadRooms(); loadHistory();
     }
-    private void expireExams() {
-        if(!server.isRunning()||!checkingExpiry.compareAndSet(false,true))return;
-        new SwingWorker<List<Long>,Void>() { protected List<Long> doInBackground() throws Exception { return new ExamDao().closeExpired(); }
-            protected void done(){try{for(long id:get()){var result=new ExamDao().completedResults(id);Object room=result.get("roomId");if(room instanceof Number n&&n.longValue()>0){registry.broadcastRoom(n.longValue(),"EXAM_RESULTS",result);registry.broadcastAll("ROOMS_CHANGED",java.util.Map.of("roomId",n.longValue()));}}}catch(Exception ex){System.err.println("Exam expiry check failed.");}finally{checkingExpiry.set(false);}}}.execute();
-    }
     private long scalar(String sql) throws Exception { try(var c=Database.open();var s=c.prepareStatement(sql);var r=s.executeQuery()){r.next();return r.getLong(1);} }
     private void loadUsers(String q) { if (!adminReady) return; new SwingWorker<List<java.util.Map<String,Object>>,Void>() { protected List<java.util.Map<String,Object>> doInBackground() throws Exception { return userDao.listUsers(q); } protected void done(){ try{ setRows(usersModel,get()); }catch(Exception e){ } } }.execute(); }
-    private void loadRooms() { if (!adminReady) return; new SwingWorker<List<Object[]>,Void>() { protected List<Object[]> doInBackground() throws Exception { java.util.ArrayList<Object[]> rows=new java.util.ArrayList<>(); try(var c=Database.open();var s=c.prepareStatement("SELECT r.room_code,r.name,u.username,(SELECT COUNT(*) FROM room_members m WHERE m.room_id=r.room_id AND m.status IN ('ACTIVE','DISCONNECTED')),r.question_count,r.max_members,r.status FROM rooms r JOIN users u ON u.user_id=r.created_by WHERE r.status<>'CLOSED' ORDER BY r.created_at DESC");var rs=s.executeQuery()){while(rs.next())rows.add(new Object[]{rs.getString(1),rs.getString(2),rs.getString(3),rs.getInt(4),rs.getInt(5),rs.getInt(6),rs.getString(7)});} return rows;} protected void done(){try{setArrays(roomsModel,get());}catch(Exception e){}} }.execute(); }
+    private void loadRooms() { if (!adminReady) return; new SwingWorker<List<Object[]>,Void>() { protected List<Object[]> doInBackground() throws Exception { java.util.ArrayList<Object[]> rows=new java.util.ArrayList<>(); try(var c=Database.open();var s=c.prepareStatement("SELECT r.room_code,r.name,u.username,(SELECT COUNT(*) FROM room_members m WHERE m.room_id=r.room_id AND m.status IN ('ACTIVE','DISCONNECTED')),r.question_count,r.exam_duration_seconds DIV 60,r.max_members,r.status FROM rooms r JOIN users u ON u.user_id=r.created_by WHERE r.status<>'CLOSED' ORDER BY r.created_at DESC");var rs=s.executeQuery()){while(rs.next())rows.add(new Object[]{rs.getString(1),rs.getString(2),rs.getString(3),rs.getInt(4),rs.getInt(5),rs.getInt(6),rs.getInt(7),rs.getString(8)});} return rows;} protected void done(){try{setArrays(roomsModel,get());}catch(Exception e){}} }.execute(); }
     private void showRoomMembers(Component parent) {
         if (!requireAdmin()) return;
         int row = selectedRow(roomsModel, parent); if (row < 0) return;
@@ -183,12 +186,13 @@ public final class ServerFrame extends JFrame {
         int row=selectedRow(roomsModel,parent); if(row<0)return;
         String code=String.valueOf(roomsModel.getValueAt(row,0));
         JTextField name=new JTextField(String.valueOf(roomsModel.getValueAt(row,1)));
-        JSpinner capacity=new JSpinner(new SpinnerNumberModel(Integer.parseInt(String.valueOf(roomsModel.getValueAt(row,5))),2,200,1));
+        JSpinner capacity=new JSpinner(new SpinnerNumberModel(Integer.parseInt(String.valueOf(roomsModel.getValueAt(row,6))),2,200,1));
         JSpinner questions=new JSpinner(new SpinnerNumberModel(Integer.parseInt(String.valueOf(roomsModel.getValueAt(row,4))),1,100,1));
-        JPanel form=new JPanel(new GridLayout(0,2,6,6)); form.add(new JLabel("Tên phòng"));form.add(name);form.add(new JLabel("Số người tối đa"));form.add(capacity);form.add(new JLabel("Số câu hỏi"));form.add(questions);
+        JSpinner duration=new JSpinner(new SpinnerNumberModel(Integer.parseInt(String.valueOf(roomsModel.getValueAt(row,5))),1,120,1));
+        JPanel form=new JPanel(new GridLayout(0,2,6,6)); form.add(new JLabel("Tên phòng"));form.add(name);form.add(new JLabel("Số người tối đa"));form.add(capacity);form.add(new JLabel("Số câu hỏi"));form.add(questions);form.add(new JLabel("Thời gian làm bài (phút)"));form.add(duration);
         if(JOptionPane.showConfirmDialog(this,form,"Sửa phòng "+code,JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
         new SwingWorker<Void,Void>() {
-            protected Void doInBackground() throws Exception { roomDao.updateRoomForAdmin(roomIdByCode(code),name.getText(),(Integer)capacity.getValue(),(Integer)questions.getValue()); return null; }
+            protected Void doInBackground() throws Exception { roomDao.updateRoomForAdmin(roomIdByCode(code),name.getText(),(Integer)capacity.getValue(),(Integer)questions.getValue(),((Integer)duration.getValue())*60); return null; }
             protected void done() { try { get(); loadRooms(); } catch(Exception ex) { showRoomError("Không cập nhật được phòng",ex); } }
         }.execute();
     }
@@ -208,18 +212,19 @@ public final class ServerFrame extends JFrame {
                     if(users.isEmpty()) { JOptionPane.showMessageDialog(ServerFrame.this,"Cần có ít nhất một tài khoản USER đang hoạt động để làm chủ phòng."); return; }
                     String[] labels=users.stream().map(user->user.get("username")+" — "+user.get("displayName")).toArray(String[]::new);
                     JComboBox<String> owner=new JComboBox<>(labels);
-                    JTextField name=new JTextField("Phòng VocaClass",20); JSpinner capacity=new JSpinner(new SpinnerNumberModel(20,2,200,1));
+                     JTextField name=new JTextField("Phòng VocaClass",20); JSpinner capacity=new JSpinner(new SpinnerNumberModel(20,2,200,1));
                     JSpinner questions=new JSpinner(new SpinnerNumberModel(10,1,100,1)); JPasswordField roomPassword=new JPasswordField(20);
+                     JSpinner duration=new JSpinner(new SpinnerNumberModel(10,1,120,1));
                     JPanel form=new JPanel(new GridLayout(0,2,6,6)); form.add(new JLabel("Chủ phòng (tài khoản USER)"));form.add(owner);
                     form.add(new JLabel("Tên phòng"));form.add(name);form.add(new JLabel("Số người tối đa"));form.add(capacity);
-                    form.add(new JLabel("Số câu hỏi"));form.add(questions);form.add(new JLabel("Mật khẩu phòng (tùy chọn)"));form.add(roomPassword);
+                     form.add(new JLabel("Số câu hỏi"));form.add(questions);form.add(new JLabel("Thời gian làm bài (phút)"));form.add(duration);form.add(new JLabel("Mật khẩu phòng (tùy chọn)"));form.add(roomPassword);
                     if(JOptionPane.showConfirmDialog(ServerFrame.this,form,"Tạo phòng",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
                     int selected=owner.getSelectedIndex(); if(selected<0)return;
                     long ownerId=((Number)users.get(selected).get("userId")).longValue();
                     String roomName=name.getText(); String secret=new String(roomPassword.getPassword());
-                    int maxMembers=(Integer)capacity.getValue(), questionCount=(Integer)questions.getValue();
+                     int maxMembers=(Integer)capacity.getValue(), questionCount=(Integer)questions.getValue(), durationSeconds=((Integer)duration.getValue())*60;
                     new SwingWorker<java.util.Map<String,Object>,Void>() {
-                        protected java.util.Map<String,Object> doInBackground() throws Exception { return roomDao.create(ownerId,roomName,maxMembers,questionCount,secret); }
+                         protected java.util.Map<String,Object> doInBackground() throws Exception { return roomDao.create(ownerId,roomName,maxMembers,questionCount,durationSeconds,secret); }
                         protected void done() {
                             try { var room=get(); registry.broadcastAll("ROOMS_CHANGED",java.util.Map.of("roomId",room.get("roomId")));
                                 loadRooms(); JOptionPane.showMessageDialog(ServerFrame.this,"Đã tạo phòng "+room.get("roomCode")+" cho "+labels[selected]+".");
@@ -253,8 +258,8 @@ public final class ServerFrame extends JFrame {
         }.execute();
     }
     private void showLoginHistory(Component parent) { if(!requireAdmin())return;int row=selectedRow(usersModel,parent);if(row<0)return;long id=Long.parseLong(usersModel.getValueAt(row,0).toString());new SwingWorker<List<java.util.Map<String,Object>>,Void>(){protected List<java.util.Map<String,Object>> doInBackground()throws Exception{return loginDao.history(id,500);}protected void done(){try{var rows=get();DefaultTableModel m=model("IP","Port","Thiết bị","Kết nối","Đăng nhập","Đăng xuất","Mất kết nối","Trạng thái");for(var r:rows)m.addRow(new Object[]{r.get("ip"),r.get("port"),r.get("device"),DateTimeFormats.formatUtcWallClock(r.get("connectedAt")),DateTimeFormats.formatLocalWallClock(r.get("loginAt")),DateTimeFormats.formatLocalWallClock(r.get("logoutAt")),DateTimeFormats.formatLocalWallClock(r.get("disconnectedAt")),r.get("status")});JTable table=new JTable(m);table.setAutoCreateRowSorter(true);JOptionPane.showMessageDialog(ServerFrame.this,new JScrollPane(table),"Lịch sử đăng nhập: "+usersModel.getValueAt(row,1),JOptionPane.INFORMATION_MESSAGE);}catch(Exception ex){JOptionPane.showMessageDialog(ServerFrame.this,"Không đọc được lịch sử đăng nhập.");}}}.execute(); }
-    private void deleteRoom(Component parent) { if(!requireAdmin())return;int row=selectedRow(roomsModel,parent);if(row<0)return;String code=String.valueOf(roomsModel.getValueAt(row,0));if(JOptionPane.showConfirmDialog(this,"Đóng phòng "+code+" khỏi danh sách? Lịch sử thi vẫn được lưu.","Xác nhận",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION)return;new SwingWorker<Void,Void>(){protected Void doInBackground()throws Exception{long id;try(var c=Database.open();var s=c.prepareStatement("SELECT room_id FROM rooms WHERE room_code=?")){s.setString(1,code);try(var r=s.executeQuery()){if(!r.next())return null;id=r.getLong(1);}}roomDao.closeRoom(id,0,true);return null;}protected void done(){try{get();loadRooms();}catch(Exception ex){JOptionPane.showMessageDialog(ServerFrame.this,"Không đóng được phòng: "+ex.getMessage(),"Lỗi",JOptionPane.ERROR_MESSAGE);}}}.execute(); }
-    private void deleteUser(Component parent) { if(!requireAdmin())return;int row=selectedRow(usersModel,parent); if(row<0)return; long id=Long.parseLong(usersModel.getValueAt(row,0).toString()); if(JOptionPane.showConfirmDialog(this,"Xóa mềm tài khoản đã chọn?","Xác nhận",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION)return; new SwingWorker<Void,Void>(){protected Void doInBackground()throws Exception{userDao.deleteUser(id);return null;}protected void done(){refreshAll();}}.execute(); }
+    private void deleteRoom(Component parent) { if(!requireAdmin())return;int row=selectedRow(roomsModel,parent);if(row<0)return;String code=String.valueOf(roomsModel.getValueAt(row,0));if(ConfirmDialog.showYesNo(this,"Đóng phòng "+code+" khỏi danh sách? Lịch sử thi vẫn được lưu.","Xác nhận")!=JOptionPane.YES_OPTION)return;new SwingWorker<Void,Void>(){protected Void doInBackground()throws Exception{long id;try(var c=Database.open();var s=c.prepareStatement("SELECT room_id FROM rooms WHERE room_code=?")){s.setString(1,code);try(var r=s.executeQuery()){if(!r.next())return null;id=r.getLong(1);}}roomDao.closeRoom(id,0,true);return null;}protected void done(){try{get();loadRooms();}catch(Exception ex){JOptionPane.showMessageDialog(ServerFrame.this,"Không đóng được phòng: "+ex.getMessage(),"Lỗi",JOptionPane.ERROR_MESSAGE);}}}.execute(); }
+    private void deleteUser(Component parent) { if(!requireAdmin())return;int row=selectedRow(usersModel,parent); if(row<0)return; long id=Long.parseLong(usersModel.getValueAt(row,0).toString()); if(ConfirmDialog.showYesNo(this,"Xóa mềm tài khoản đã chọn?","Xác nhận")!=JOptionPane.YES_OPTION)return; new SwingWorker<Void,Void>(){protected Void doInBackground()throws Exception{userDao.deleteUser(id);return null;}protected void done(){refreshAll();}}.execute(); }
     private boolean requireAdmin() { if(adminReady)return true;JOptionPane.showMessageDialog(this,"Đăng nhập Admin trước khi thực hiện thao tác quản trị.","Cần quyền Admin",JOptionPane.WARNING_MESSAGE);return false; }
     private int selectedRow(DefaultTableModel model, Component p) { JTable table=findTable(p); if(table==null)return -1; int row=table.getSelectedRow(); return row<0?-1:table.convertRowIndexToModel(row); }
     private static JTable findTable(Component component) { if(component instanceof JTable table)return table; if(component instanceof Container container)for(Component child:container.getComponents()){JTable found=findTable(child);if(found!=null)return found;} return null; }

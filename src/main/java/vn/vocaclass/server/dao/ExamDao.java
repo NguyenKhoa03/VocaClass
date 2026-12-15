@@ -8,31 +8,34 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 public final class ExamDao {
-    public Map<String, Object> start(long ownerId, long roomId, int durationSeconds) throws SQLException, AppException {
-        if (durationSeconds < 30 || durationSeconds > 7200) throw new AppException("Thời lượng bài thi phải từ 30 đến 7200 giây.");
+    public Map<String, Object> start(long ownerId, long roomId) throws SQLException, AppException {
         try (Connection connection = Database.open()) {
             connection.setAutoCommit(false);
             try {
                 String roomName;
                 int requestedCount;
+                int durationSeconds;
                 try (PreparedStatement statement = connection.prepareStatement(
-                        "SELECT name,question_count FROM rooms WHERE room_id=? AND created_by=? AND status='OPEN' FOR UPDATE")) {
+                        "SELECT name,question_count,exam_duration_seconds FROM rooms WHERE room_id=? AND created_by=? AND status='OPEN' FOR UPDATE")) {
                     statement.setLong(1, roomId);
                     statement.setLong(2, ownerId);
                     try (ResultSet result = statement.executeQuery()) {
                         if (!result.next()) throw new AppException("Chỉ chủ phòng mới được bắt đầu bài thi đang chờ.");
                         roomName = result.getString("name");
                         requestedCount = result.getInt("question_count");
+                        durationSeconds = result.getInt("exam_duration_seconds");
                     }
                 }
+                if (durationSeconds < 60 || durationSeconds > 7200)
+                    throw new AppException("Thời gian làm bài của phòng phải từ 1 đến 120 phút.");
                 List<Long> questionIds = new ArrayList<>();
                 try (PreparedStatement statement = connection.prepareStatement(
                         "SELECT q.question_id FROM questions q WHERE q.status='ACTIVE' "
@@ -43,19 +46,16 @@ public final class ExamDao {
                 }
                 if (questionIds.size() < requestedCount) throw new AppException("Ngân hàng hiện chỉ có " + questionIds.size() + " câu đủ điều kiện; hãy giảm số câu hoặc bổ sung nội dung.");
 
-                Instant start = Instant.now();
-                Instant end = start.plusSeconds(durationSeconds);
                 long examId;
                 try (PreparedStatement statement = connection.prepareStatement(
                         "INSERT INTO exam_sessions(room_id,created_by,title,question_count,duration_seconds,status,started_at,ends_at) "
-                                + "VALUES(?,?,?,?,?,'RUNNING',?,?)", Statement.RETURN_GENERATED_KEYS)) {
+                                + "VALUES(?,?,?,?,?,'RUNNING',UTC_TIMESTAMP(3),TIMESTAMPADD(SECOND,?,UTC_TIMESTAMP(3)))", Statement.RETURN_GENERATED_KEYS)) {
                     statement.setLong(1, roomId);
                     statement.setLong(2, ownerId);
                     statement.setString(3, "Bài thi chung — " + roomName);
                     statement.setInt(4, questionIds.size());
                     statement.setInt(5, durationSeconds);
-                    statement.setTimestamp(6, Timestamp.from(start));
-                    statement.setTimestamp(7, Timestamp.from(end));
+                    statement.setInt(6, durationSeconds);
                     statement.executeUpdate();
                     try (ResultSet keys = statement.getGeneratedKeys()) {
                         if (!keys.next()) throw new SQLException("MySQL did not return the exam ID.");
@@ -74,10 +74,9 @@ public final class ExamDao {
                 }
                 try (PreparedStatement participants = connection.prepareStatement(
                         "INSERT INTO exam_participants(exam_session_id,user_id,status,started_at) "
-                                + "SELECT ?,user_id,'IN_PROGRESS',? FROM room_members WHERE room_id=? AND status IN ('ACTIVE','DISCONNECTED')")) {
+                                + "SELECT ?,user_id,'IN_PROGRESS',UTC_TIMESTAMP(3) FROM room_members WHERE room_id=? AND status IN ('ACTIVE','DISCONNECTED')")) {
                     participants.setLong(1, examId);
-                    participants.setTimestamp(2, Timestamp.from(start));
-                    participants.setLong(3, roomId);
+                    participants.setLong(2, roomId);
                     if (participants.executeUpdate() == 0) throw new AppException("Phòng chưa có thành viên tham gia.");
                 }
                 try (PreparedStatement room = connection.prepareStatement("UPDATE rooms SET status='PLAYING' WHERE room_id=?")) {
@@ -100,20 +99,18 @@ public final class ExamDao {
             connection.setAutoCommit(false);
             try {
                 long participantId;
-                Timestamp endsAt;
                 try (PreparedStatement statement = connection.prepareStatement(
-                        "SELECT ep.exam_participant_id,ep.status AS participant_status,es.ends_at,es.status FROM exam_participants ep "
+                        "SELECT ep.exam_participant_id,ep.status AS participant_status,es.ends_at<=UTC_TIMESTAMP(3) AS expired,es.status FROM exam_participants ep "
                                 + "JOIN exam_sessions es ON es.exam_session_id=ep.exam_session_id "
                                 + "WHERE ep.exam_session_id=? AND ep.user_id=? FOR UPDATE")) {
                     statement.setLong(1, examId);
                     statement.setLong(2, userId);
                     try (ResultSet result = statement.executeQuery()) {
                         if (!result.next()) throw new AppException("Tài khoản này không thuộc phiên thi.");
-                        if (!"RUNNING".equals(result.getString("status")) || result.getTimestamp("ends_at").toInstant().isBefore(Instant.now()))
+                        if (!"RUNNING".equals(result.getString("status")) || result.getBoolean("expired"))
                             throw new AppException("Thời gian làm bài đã kết thúc.");
                         if (!"IN_PROGRESS".equals(result.getString("participant_status"))) throw new AppException("Bài thi này đã được nộp.");
                         participantId = result.getLong("exam_participant_id");
-                        endsAt = result.getTimestamp("ends_at");
                     }
                 }
                 boolean correct;
@@ -196,6 +193,27 @@ public final class ExamDao {
         }
     }
 
+    public Map<String, Object> leaderboardForUser(long userId, long examId) throws SQLException, AppException {
+        try (Connection connection = Database.open()) {
+            String title;
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT es.title FROM exam_participants ep JOIN exam_sessions es ON es.exam_session_id=ep.exam_session_id "
+                            + "WHERE ep.exam_session_id=? AND ep.user_id=?")) {
+                statement.setLong(1, examId);
+                statement.setLong(2, userId);
+                try (ResultSet result = statement.executeQuery()) {
+                    if (!result.next()) throw new AppException("Tài khoản này không thuộc bài thi trong lịch sử.");
+                    title = result.getString("title");
+                }
+            }
+            Map<String, Object> leaderboard = new LinkedHashMap<>();
+            leaderboard.put("examId", examId);
+            leaderboard.put("title", title);
+            leaderboard.put("results", results(connection, examId));
+            return leaderboard;
+        }
+    }
+
     public List<Map<String, Object>> historyForUser(long userId) throws SQLException {
         String sql = "SELECT es.exam_session_id,es.title,es.started_at,es.completed_at,ep.score,ep.status,es.question_count "
                 + "FROM exam_participants ep JOIN exam_sessions es ON es.exam_session_id=ep.exam_session_id "
@@ -204,6 +222,85 @@ public final class ExamDao {
             statement.setLong(1, userId);
             try (ResultSet result = statement.executeQuery()) { return mapRows(result); }
         }
+    }
+
+    public Map<String, Object> reviewForUser(long userId, long examId) throws SQLException, AppException {
+        try (Connection connection = Database.open()) {
+            long participantId;
+            Map<String, Object> review = new LinkedHashMap<>();
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT ep.exam_participant_id,ep.score,ep.status AS participant_status,ep.completed_at, "
+                            + "es.title,es.started_at FROM exam_participants ep "
+                            + "JOIN exam_sessions es ON es.exam_session_id=ep.exam_session_id "
+                            + "WHERE ep.exam_session_id=? AND ep.user_id=?")) {
+                statement.setLong(1, examId);
+                statement.setLong(2, userId);
+                try (ResultSet result = statement.executeQuery()) {
+                    if (!result.next()) throw new AppException("Không tìm thấy bài thi trong lịch sử tài khoản này.");
+                    participantId = result.getLong("exam_participant_id");
+                    review.put("examId", examId);
+                    review.put("title", result.getString("title"));
+                    review.put("score", result.getInt("score"));
+                    review.put("status", result.getString("participant_status"));
+                    review.put("startedAt", DateTimeFormats.jsonValue(result.getObject("started_at")));
+                    review.put("completedAt", DateTimeFormats.jsonValue(result.getObject("completed_at")));
+                }
+            }
+
+            List<Map<String, Object>> questions = new ArrayList<>();
+            Map<Long, Map<String, Object>> byId = new LinkedHashMap<>();
+            String sql = "SELECT q.question_id,eq.position,q.prompt,a.answer_id,a.answer_text,a.is_correct AS option_correct, "
+                    + "ea.question_id AS saved_question_id,ea.selected_answer_id,ea.is_correct AS saved_is_correct "
+                    + "FROM exam_questions eq JOIN questions q ON q.question_id=eq.question_id "
+                    + "LEFT JOIN answers a ON a.question_id=q.question_id "
+                    + "LEFT JOIN exam_answers ea ON ea.exam_participant_id=? AND ea.question_id=eq.question_id "
+                    + "WHERE eq.exam_session_id=? ORDER BY eq.position,a.sort_order";
+            try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                statement.setLong(1, participantId);
+                statement.setLong(2, examId);
+                try (ResultSet result = statement.executeQuery()) {
+                    while (result.next()) {
+                        long questionId = result.getLong("question_id");
+                        Map<String, Object> question = byId.get(questionId);
+                        if (question == null) {
+                            question = new LinkedHashMap<>();
+                            question.put("questionId", questionId);
+                            question.put("position", result.getInt("position"));
+                            question.put("prompt", result.getString("prompt"));
+                            question.put("options", new ArrayList<Map<String, Object>>());
+                            Long selectedAnswerId = nullableLong(result, "selected_answer_id");
+                            boolean answered = result.getObject("saved_question_id") != null;
+                            Object savedCorrect = result.getObject("saved_is_correct");
+                            boolean correct = savedCorrect != null && result.getBoolean("saved_is_correct");
+                            question.put("selectedAnswerId", selectedAnswerId);
+                            question.put("outcome", !answered ? "UNANSWERED" : correct ? "CORRECT" : "INCORRECT");
+                            byId.put(questionId, question);
+                            questions.add(question);
+                        }
+                        Long answerId = nullableLong(result, "answer_id");
+                        if (answerId != null) {
+                            boolean correct = result.getBoolean("option_correct");
+                            if (correct) question.put("correctAnswerId", answerId);
+                            @SuppressWarnings("unchecked") List<Map<String, Object>> options =
+                                    (List<Map<String, Object>>) question.get("options");
+                            Map<String, Object> option = new LinkedHashMap<>();
+                            option.put("answerId", answerId);
+                            option.put("text", result.getString("answer_text"));
+                            option.put("correct", correct);
+                            option.put("selected", answerId.equals(question.get("selectedAnswerId")));
+                            options.add(option);
+                        }
+                    }
+                }
+            }
+            review.put("questions", questions);
+            return review;
+        }
+    }
+
+    private static Long nullableLong(ResultSet result, String column) throws SQLException {
+        long value = result.getLong(column);
+        return result.wasNull() ? null : value;
     }
 
     public List<Map<String, Object>> adminHistory() throws SQLException {
@@ -301,13 +398,16 @@ public final class ExamDao {
     private static Map<String, Object> launchData(Connection connection, long examId) throws SQLException {
         Map<String, Object> data = new LinkedHashMap<>();
         try (PreparedStatement statement = connection.prepareStatement(
-                "SELECT title,question_count,duration_seconds,started_at,ends_at FROM exam_sessions WHERE exam_session_id=?")) {
+                "SELECT title,question_count,duration_seconds,started_at,ends_at, "
+                        + "GREATEST(0,TIMESTAMPDIFF(MICROSECOND,UTC_TIMESTAMP(3),ends_at) DIV 1000) AS remaining_millis "
+                        + "FROM exam_sessions WHERE exam_session_id=?")) {
             statement.setLong(1, examId);
             try (ResultSet result = statement.executeQuery()) {
                 result.next();
                 data.put("examId", examId); data.put("title", result.getString("title"));
                 data.put("questionCount", result.getInt("question_count")); data.put("durationSeconds", result.getInt("duration_seconds"));
                 data.put("startedAt", result.getTimestamp("started_at")); data.put("endsAt", result.getTimestamp("ends_at"));
+                data.put("remainingMillis", result.getLong("remaining_millis"));
             }
         }
         List<Map<String, Object>> questions = new ArrayList<>();
@@ -341,28 +441,52 @@ public final class ExamDao {
     }
 
     private static List<Map<String, Object>> results(Connection connection, long examId) throws SQLException {
-        String sql = "SELECT u.user_id,u.username,u.display_name,ep.score,ep.status,ep.completed_at "
-                + "FROM exam_participants ep JOIN users u ON u.user_id=ep.user_id WHERE ep.exam_session_id=? ORDER BY ep.score ASC,u.user_id ASC";
+        String sql = "SELECT u.user_id,u.username,u.display_name,ep.score,ep.completed_at "
+                + "FROM exam_participants ep JOIN users u ON u.user_id=ep.user_id "
+                + "WHERE ep.exam_session_id=? AND ep.status='COMPLETED'";
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setLong(1, examId);
             try (ResultSet result = statement.executeQuery()) {
-                List<Map<String, Object>> rows = new ArrayList<>();
-                int previousScore = Integer.MIN_VALUE, rank = 0, position = 0;
+                List<LeaderboardEntry> entries = new ArrayList<>();
                 while (result.next()) {
-                    position++;
-                    int score = result.getInt("score");
-                    if (score != previousScore) rank = position;
-                    previousScore = score;
-                    Map<String,Object> row = new LinkedHashMap<>();
-                    row.put("userId", result.getLong("user_id")); row.put("username", result.getString("username"));
-                    row.put("displayName", result.getString("display_name")); row.put("score", score);
-                    row.put("status", result.getString("status")); row.put("rank", rank);
-                    rows.add(row);
+                    entries.add(new LeaderboardEntry(result.getLong("user_id"), result.getString("username"),
+                            result.getString("display_name"), result.getInt("score"), result.getObject("completed_at")));
                 }
-                return rows;
+                return rankEntries(entries);
             }
         }
     }
+
+    static List<Map<String, Object>> rankEntries(List<LeaderboardEntry> participants) {
+        List<LeaderboardEntry> ordered = new ArrayList<>(participants);
+        ordered.sort(Comparator.comparingInt(LeaderboardEntry::score).reversed()
+                .thenComparing(entry -> completionInstant(entry.completedAt()), Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparingLong(LeaderboardEntry::userId));
+        List<Map<String, Object>> rows = new ArrayList<>(ordered.size());
+        for (int index = 0; index < ordered.size(); index++) {
+            LeaderboardEntry participant = ordered.get(index);
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("userId", participant.userId());
+            row.put("username", participant.username());
+            row.put("displayName", participant.displayName());
+            row.put("score", participant.score());
+            row.put("status", "COMPLETED");
+            row.put("completedAt", DateTimeFormats.jsonValue(participant.completedAt()));
+            row.put("rank", index + 1);
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    private static Instant completionInstant(Object completedAt) {
+        Object normalized = DateTimeFormats.jsonValue(completedAt);
+        if (normalized instanceof String value) {
+            try { return Instant.parse(value); } catch (RuntimeException ignored) { }
+        }
+        return null;
+    }
+
+    record LeaderboardEntry(long userId, String username, String displayName, int score, Object completedAt) { }
 
     private static long roomId(Connection connection, long examId) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("SELECT COALESCE(room_id,0) FROM exam_sessions WHERE exam_session_id=?")) {

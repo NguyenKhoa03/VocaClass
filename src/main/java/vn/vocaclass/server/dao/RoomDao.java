@@ -20,9 +20,16 @@ public final class RoomDao {
 
     public Map<String, Object> create(long ownerId, String name, int capacity, int questionCount, String password)
             throws SQLException, AppException {
+        return create(ownerId, name, capacity, questionCount, 600, password);
+    }
+
+    public Map<String, Object> create(long ownerId, String name, int capacity, int questionCount,
+                                      int durationSeconds, String password)
+            throws SQLException, AppException {
         if (name == null || name.isBlank() || name.length() > 120) throw new AppException("Tên phòng phải từ 1 đến 120 ký tự.");
         if (capacity < 2 || capacity > 200) throw new AppException("Số người tối đa phải từ 2 đến 200.");
         if (questionCount < 1 || questionCount > 100) throw new AppException("Số câu hỏi phải từ 1 đến 100.");
+        if (durationSeconds < 60 || durationSeconds > 7200) throw new AppException("Thời gian làm bài phải từ 1 đến 120 phút.");
         if (password != null && !password.isBlank() && password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72)
             throw new AppException("Mật khẩu phòng tối đa 72 byte UTF-8.");
         String hash = password == null || password.isBlank() ? null : BCrypt.hashpw(password, BCrypt.gensalt(10));
@@ -33,14 +40,15 @@ public final class RoomDao {
                 try {
                     long roomId;
                     try (PreparedStatement statement = connection.prepareStatement(
-                            "INSERT INTO rooms(room_code,created_by,name,max_members,question_count,password_hash,status) VALUES(?,?,?,?,?,?,'OPEN')",
+                            "INSERT INTO rooms(room_code,created_by,name,max_members,question_count,exam_duration_seconds,password_hash,status) VALUES(?,?,?,?,?,?,?,'OPEN')",
                             Statement.RETURN_GENERATED_KEYS)) {
                         statement.setString(1, code);
                         statement.setLong(2, ownerId);
                         statement.setString(3, name.trim());
                         statement.setInt(4, capacity);
                         statement.setInt(5, questionCount);
-                        statement.setString(6, hash);
+                        statement.setInt(6, durationSeconds);
+                        statement.setString(7, hash);
                         statement.executeUpdate();
                         try (ResultSet keys = statement.getGeneratedKeys()) {
                             if (!keys.next()) throw new SQLException("MySQL did not return the room ID.");
@@ -67,7 +75,7 @@ public final class RoomDao {
 
     public List<Map<String, Object>> listRooms(String search) throws SQLException {
         String filter = search == null ? "" : search.trim();
-        String sql = "SELECT r.room_id,r.room_code,r.name,r.created_by,u.display_name AS owner_name,r.max_members,r.question_count,r.status, "
+        String sql = "SELECT r.room_id,r.room_code,r.name,r.created_by,u.display_name AS owner_name,r.max_members,r.question_count,r.exam_duration_seconds,r.status, "
                 + "(r.password_hash IS NOT NULL) AS has_password,r.created_at, "
                 + "(SELECT COUNT(*) FROM room_members rm WHERE rm.room_id=r.room_id AND rm.status IN ('ACTIVE','DISCONNECTED')) AS member_count "
                 + "FROM rooms r JOIN users u ON u.user_id=r.created_by WHERE r.status<>'CLOSED' "
@@ -147,10 +155,21 @@ public final class RoomDao {
 
     public void updateRoomForAdmin(long roomId, String name, int capacity, int questionCount)
             throws SQLException, AppException {
-        updateRoom(roomId, 0, true, name, capacity, questionCount);
+        updateRoom(roomId, 0, true, name, capacity, questionCount, 0);
+    }
+
+    public void updateRoomForAdmin(long roomId, String name, int capacity, int questionCount, int durationSeconds)
+            throws SQLException, AppException {
+        updateRoom(roomId, 0, true, name, capacity, questionCount, durationSeconds);
     }
 
     public void updateRoom(long roomId, long userId, boolean admin, String name, int capacity, int questionCount)
+            throws SQLException, AppException {
+        updateRoom(roomId, userId, admin, name, capacity, questionCount, 0);
+    }
+
+    public void updateRoom(long roomId, long userId, boolean admin, String name, int capacity, int questionCount,
+                           int durationSeconds)
             throws SQLException, AppException {
         if (name == null || name.isBlank() || name.length() > 120)
             throw new AppException("Tên phòng phải từ 1 đến 120 ký tự.");
@@ -158,6 +177,8 @@ public final class RoomDao {
             throw new AppException("Số người tối đa phải từ 2 đến 200.");
         if (questionCount < 1 || questionCount > 100)
             throw new AppException("Số câu hỏi phải từ 1 đến 100.");
+        if (durationSeconds != 0 && (durationSeconds < 60 || durationSeconds > 7200))
+            throw new AppException("Thời gian làm bài phải từ 1 đến 120 phút.");
         try (Connection connection = Database.open()) {
             connection.setAutoCommit(false);
             try {
@@ -179,11 +200,12 @@ public final class RoomDao {
                 if (memberCount(connection, roomId) > capacity)
                     throw new AppException("Số người tối đa không thể thấp hơn số thành viên hiện tại.");
                 try (PreparedStatement statement = connection.prepareStatement(
-                        "UPDATE rooms SET name=?,max_members=?,question_count=? WHERE room_id=? AND status='OPEN'")) {
+                        "UPDATE rooms SET name=?,max_members=?,question_count=?,exam_duration_seconds=COALESCE(NULLIF(?,0),exam_duration_seconds) WHERE room_id=? AND status='OPEN'")) {
                     statement.setString(1, name.trim());
                     statement.setInt(2, capacity);
                     statement.setInt(3, questionCount);
-                    statement.setLong(4, roomId);
+                    statement.setInt(4, durationSeconds);
+                    statement.setLong(5, roomId);
                     if (statement.executeUpdate() != 1) throw new AppException("Không cập nhật được phòng.");
                 }
                 connection.commit();
@@ -233,7 +255,7 @@ public final class RoomDao {
     }
 
     private static Map<String, Object> findById(Connection connection, long roomId) throws SQLException {
-        String sql = "SELECT r.room_id,r.room_code,r.name,r.created_by,u.display_name AS owner_name,r.max_members,r.question_count,r.status, "
+        String sql = "SELECT r.room_id,r.room_code,r.name,r.created_by,u.display_name AS owner_name,r.max_members,r.question_count,r.exam_duration_seconds,r.status, "
                 + "(r.password_hash IS NOT NULL) AS has_password,r.created_at, "
                 + "(SELECT COUNT(*) FROM room_members rm WHERE rm.room_id=r.room_id AND rm.status IN ('ACTIVE','DISCONNECTED')) AS member_count "
                 + "FROM rooms r JOIN users u ON u.user_id=r.created_by WHERE r.room_id=?";
@@ -261,6 +283,7 @@ public final class RoomDao {
         row.put("ownerName", result.getString("owner_name"));
         row.put("maxMembers", result.getInt("max_members"));
         row.put("questionCount", result.getInt("question_count"));
+        row.put("durationSeconds", result.getInt("exam_duration_seconds"));
         row.put("status", result.getString("status"));
         row.put("hasPassword", result.getBoolean("has_password"));
         row.put("createdAt", result.getTimestamp("created_at"));

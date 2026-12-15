@@ -122,8 +122,9 @@ public final class TcpServer implements AutoCloseable {
                 try { peer.send(handler.handle(peer, request)); }
                 catch (AppException exception) { peer.send(Protocol.failure(request.requestId(), exception.getMessage())); }
                 catch (SQLException exception) {
-                    System.err.println("Database operation failed: " + exception.getSQLState());
-                    peer.send(Protocol.failure(request.requestId(), "Không thể truy cập dữ liệu. Kiểm tra MySQL và cấu hình Server."));
+                    System.err.println("Database operation failed: SQLState=" + exception.getSQLState()
+                            + ", errorCode=" + exception.getErrorCode());
+                    peer.send(Protocol.failure(request.requestId(), databaseErrorMessage(exception)));
                 } catch (Exception exception) {
                     System.err.println("Request failed: " + exception.getClass().getSimpleName());
                     peer.send(Protocol.failure(request.requestId(), "Server không thể xử lý yêu cầu này."));
@@ -136,6 +137,19 @@ public final class TcpServer implements AutoCloseable {
             try { disconnectListener.accept(peer); }
             catch (RuntimeException exception) { System.err.println("Disconnect handler failed: " + exception.getClass().getSimpleName()); }
         }
+    }
+
+    private static String databaseErrorMessage(SQLException exception) {
+        String state = exception.getSQLState();
+        String detail = exception.getMessage() == null ? "" : exception.getMessage().toLowerCase(java.util.Locale.ROOT);
+        if ("42S22".equals(state) && detail.contains("exam_duration_seconds"))
+            return "Database thiếu cột thời lượng phòng. Hãy chạy database/08_add_room_exam_duration.sql trên vocaclass_db rồi khởi động lại Server.";
+        if ("42S02".equals(state))
+            return "Không tìm thấy bảng Database. Kiểm tra vocaclass_db đã được import đầy đủ chưa.";
+        if ((state != null && state.startsWith("08")) || "28000".equals(state))
+            return "Server không kết nối được MySQL. Kiểm tra MySQL đang chạy và config/server.env.";
+        String code = state == null ? "không rõ" : state + "/" + exception.getErrorCode();
+        return "Không thể truy cập dữ liệu (MySQL " + code + "). Kiểm tra Database và cấu hình Server.";
     }
 
     public synchronized void stop() {
