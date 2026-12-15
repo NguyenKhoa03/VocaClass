@@ -28,7 +28,7 @@ Không đưa file `config/server.env` hay private keystore lên Git. Client khô
 
 ## Tự tìm Server
 
-Server mở TCP/TLS, HTTPS và UDP responder sau khi khởi động. Client gửi nonce qua broadcast tới các interface IPv4 đang hoạt động, thu thập phản hồi trong thời gian ngắn rồi đối chiếu fingerprint được Server công bố với chứng chỉ đã đóng gói. Một Server hợp lệ được kết nối tự động. Nếu có nhiều Server cùng chứng chỉ, Client yêu cầu chọn một Server; nếu fingerprint không khớp hoặc TLS handshake thất bại, Client từ chối kết nối. Khi chưa thấy Server hoặc mất kết nối, Client tiếp tục dò lại; nút **Thử kết nối lại** yêu cầu dò ngay.
+Server mở TCP/TLS, HTTPS và UDP responder sau khi khởi động. Client chỉ dò qua IPv4 của interface LAN vật lý đang hoạt động; bỏ loopback, Wi-Fi Direct và các interface ảo phổ biến, đồng thời ưu tiên interface mà bảng định tuyến hiện tại sử dụng. Phản hồi ngoài subnet của các interface vật lý đủ điều kiện bị loại bỏ. Các phản hồi cùng Server process được gộp theo ID và fingerprint, giữ lại địa chỉ phù hợp nhất. Nếu chỉ còn một Server hợp lệ, Client tự kết nối; chỉ hỏi chọn khi có nhiều Server process khác nhau. Fingerprint không khớp hoặc TLS handshake thất bại thì Client từ chối kết nối. Khi chưa thấy Server hoặc mất kết nối, Client tiếp tục dò lại; nút **Thử kết nối lại** yêu cầu dò ngay.
 
 UDP chỉ dùng để tìm endpoint, không gửi tài khoản hay dữ liệu học. Đăng nhập/đăng ký vẫn đi qua HTTPS; sau khi xác minh pin TLS, Java xác thực chứng chỉ rồi Client gửi request. Socket TCP/TLS dùng cùng chứng chỉ đã pin.
 

@@ -32,10 +32,12 @@ class ServerDiscoveryTest {
             List<ServerDiscoveryClient.Candidate> found = new ServerDiscoveryClient()
                     .discover(port, 500);
 
+            assertEquals(1, found.size(), "one running Server should produce one candidate despite multiple NICs");
             assertTrue(!found.isEmpty());
             assertTrue(found.stream().allMatch(candidate -> candidate.tcpPort() == 8888));
             assertTrue(found.stream().allMatch(candidate -> candidate.httpsPort() == 8443));
             assertTrue(found.stream().allMatch(candidate -> candidate.certificateSha256().equals(FINGERPRINT)));
+            assertTrue(found.get(0).serverId() != null && !found.get(0).serverId().isBlank());
         } finally { server.close(); }
     }
 

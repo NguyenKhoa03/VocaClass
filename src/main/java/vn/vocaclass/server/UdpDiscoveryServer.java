@@ -11,6 +11,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Answers nonce-based LAN UDP discovery probes; application data still uses TCP/TLS or HTTPS. */
@@ -20,6 +21,7 @@ public final class UdpDiscoveryServer implements AutoCloseable {
     private final int tcpPort;
     private final int httpsPort;
     private final String certificateFingerprint;
+    private final String serverId = UUID.randomUUID().toString();
     private final InetAddress bindAddress;
     private final String serverName;
     private final AtomicBoolean running = new AtomicBoolean();
@@ -101,6 +103,7 @@ public final class UdpDiscoveryServer implements AutoCloseable {
         response.addProperty("service", "VocaClass");
         response.addProperty("version", 1);
         response.addProperty("nonce", nonce);
+        response.addProperty("serverId", serverId);
         response.addProperty("serverName", serverName);
         response.addProperty("tcpPort", tcpPort);
         response.addProperty("httpsPort", httpsPort);

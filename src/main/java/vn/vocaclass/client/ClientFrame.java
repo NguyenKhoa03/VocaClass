@@ -154,8 +154,8 @@ public final class ClientFrame extends JFrame {
                     publish("Đang tìm Server trong mạng LAN…");
                     try {
                         List<ServerDiscoveryClient.Candidate> found=discovery.discover(discoveryPort,1200);
-                        List<ServerDiscoveryClient.Candidate> trusted=found.stream()
-                                .filter(candidate->expectedFingerprint.equals(candidate.certificateSha256())).toList();
+                        List<ServerDiscoveryClient.Candidate> trusted=distinctServers(found.stream()
+                                .filter(candidate->expectedFingerprint.equals(candidate.certificateSha256())).toList());
                         if(!found.isEmpty()&&trusted.isEmpty()) {
                             publish("Đã tìm thấy Server nhưng chứng chỉ không khớp. Client từ chối kết nối để bảo vệ tài khoản.");
                         } else if(!trusted.isEmpty()) {
@@ -217,6 +217,12 @@ public final class ClientFrame extends JFrame {
                 "Đã tìm thấy nhiều Server có chứng chỉ hợp lệ. Chọn Server muốn dùng:","Chọn Server VocaClass",
                 JOptionPane.DEFAULT_OPTION,JOptionPane.QUESTION_MESSAGE,null,options,options[0]));
         return selected[0]>=0&&selected[0]<candidates.size()?candidates.get(selected[0]):null;
+    }
+
+    private static List<ServerDiscoveryClient.Candidate> distinctServers(List<ServerDiscoveryClient.Candidate> candidates) {
+        Map<String,ServerDiscoveryClient.Candidate> servers=new LinkedHashMap<>();
+        for(ServerDiscoveryClient.Candidate candidate:candidates)servers.putIfAbsent(candidate.identity(),candidate);
+        return List.copyOf(servers.values());
     }
 
     private void connectToServer(ServerDiscoveryClient.Candidate candidate,javax.net.ssl.SSLContext tls,
