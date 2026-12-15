@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import vn.vocaclass.client.net.ClientConnection;
 import vn.vocaclass.client.net.HttpsApiClient;
+import vn.vocaclass.client.net.ServerDiscoveryClient;
 import vn.vocaclass.common.ApiEnvelope;
 import vn.vocaclass.common.ConfirmDialog;
 import vn.vocaclass.common.DateTimeFormats;
@@ -18,12 +19,14 @@ import java.util.*;
 import java.util.List;
 import java.util.function.Consumer;
 
-/** Java Swing desktop Client. All business operations use the configured TCP endpoint. */
+/** Java Swing desktop Client with certificate-pinned LAN discovery and existing TCP/HTTPS services. */
 public final class ClientFrame extends JFrame {
+    private static final String TLS_CERTIFICATE_RESOURCE = "/tls/vocaclass-server.crt";
     private static final Color CONTENT_BG = ClientTheme.CONTENT, PANEL = ClientTheme.CARD;
     private static final Color BLUE = Color.BLACK, TEXT = Color.BLACK, MUTED = Color.BLACK;
     private static final Color SIDEBAR = ClientTheme.LIGHT_BLUE, BORDER = ClientTheme.BORDER, NAV_SELECTED = ClientTheme.CREAM;
     private final ClientConnection connection = new ClientConnection();
+    private final ServerDiscoveryClient discovery = new ServerDiscoveryClient();
     private final Object connectionLock = new Object();
     private volatile HttpsApiClient httpsApi;
     private volatile String connectionId;
@@ -35,6 +38,14 @@ public final class ClientFrame extends JFrame {
     private final Map<String, JButton> navButtons = new LinkedHashMap<>();
     private final JTextField identifier = new JTextField(20);
     private final JPasswordField password = new JPasswordField(20);
+    private JButton loginButton;
+    private JButton registerButton;
+    private JButton retryConnectionButton;
+    private volatile boolean serverReady;
+    private volatile boolean closing;
+    private volatile boolean retryRequested;
+    private volatile SwingWorker<Void, String> discoveryWorker;
+    private volatile ServerDiscoveryClient.Candidate activeServer;
     private String displayName;
     private String username;
     private long userId;
@@ -86,21 +97,22 @@ public final class ClientFrame extends JFrame {
     public ClientFrame() {
         super("VocaClass — Client học tập"); setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE); setSize(1040,720); setMinimumSize(new Dimension(800,570)); setLocationRelativeTo(null);
         root.setBackground(CONTENT_BG); root.add(authPanel(),"auth"); root.add(buildDashboard(),"home"); setContentPane(root);
-        connection.setEventListener(this::onEvent); connection.setDisconnectListener(reason -> SwingUtilities.invokeLater(() -> {httpsApi=null;connectionId=null;username=null;displayName=null;userId=0;accountLabel.setText("Chưa đăng nhập");setStatus("Mất kết nối tới máy chủ. Hãy đăng nhập lại.");cards.show(root,"auth");}));
-        addWindowListener(new java.awt.event.WindowAdapter(){@Override public void windowClosing(java.awt.event.WindowEvent e){ if(connection.isConnected()) connection.request("LOGOUT",Map.of()); httpsApi=null;connectionId=null;connection.close(); dispose(); }});
+        connection.setEventListener(this::onEvent); connection.setDisconnectListener(reason -> SwingUtilities.invokeLater(() -> {
+            if(closing)return;serverReady=false;httpsApi=null;connectionId=null;activeServer=null;username=null;displayName=null;userId=0;accountLabel.setText("Chưa đăng nhập");
+            updateConnectionButtons(false);cards.show(root,"auth");setStatus("Mất kết nối Server. Client đang tự tìm lại trong mạng LAN…");startDiscoveryLoop();
+        }));
+        addWindowListener(new java.awt.event.WindowAdapter(){@Override public void windowClosing(java.awt.event.WindowEvent e){ closing=true;SwingWorker<Void,String> worker=discoveryWorker;if(worker!=null)worker.cancel(true);if(connection.isConnected())connection.request("LOGOUT",Map.of());httpsApi=null;connectionId=null;connection.close();dispose(); }});
         cards.show(root,"auth");
-        new SwingWorker<Void,Void>() {
-            protected Void doInBackground() throws Exception { connectToConfiguredServer(); return null; }
-            protected void done() { try { get(); setStatus("Máy chủ đã sẵn sàng."); } catch(Exception exception) { setStatus(serverConnectionError(exception)); } }
-        }.execute();
+        startDiscoveryLoop();
     }
     private JPanel authPanel() {
         JPanel outer=base(); JPanel box=card(); box.setLayout(new BoxLayout(box,BoxLayout.Y_AXIS)); box.setBorder(new EmptyBorder(28,38,28,38));
         box.add(label("VOCACLASS",18,BLUE,true)); box.add(Box.createVerticalStrut(6)); box.add(label("Chào mừng trở lại",25,TEXT,true)); box.add(Box.createVerticalStrut(8)); box.add(label("Đăng nhập tài khoản để tiếp tục học và thi.",14,MUTED,false)); box.add(Box.createVerticalStrut(20));
         box.add(label("Tên đăng nhập",13,TEXT,true)); box.add(Box.createVerticalStrut(5)); box.add(identifier); box.add(Box.createVerticalStrut(12)); box.add(label("Mật khẩu",13,TEXT,true)); box.add(Box.createVerticalStrut(5)); box.add(password); box.add(Box.createVerticalStrut(14));
-        JButton login=button("Đăng nhập",true); login.addActionListener(e->login(login)); box.add(login); box.add(Box.createVerticalStrut(10));
-        JButton register=button("Tạo tài khoản mới",false); register.addActionListener(e->register()); box.add(register); box.add(Box.createVerticalStrut(10));
-        authStatus.setForeground(MUTED); box.add(authStatus);
+        loginButton=button("Đăng nhập",true);loginButton.setEnabled(false);loginButton.addActionListener(e->login(loginButton));box.add(loginButton);box.add(Box.createVerticalStrut(10));
+        registerButton=button("Tạo tài khoản mới",false);registerButton.setEnabled(false);registerButton.addActionListener(e->register());box.add(registerButton);box.add(Box.createVerticalStrut(10));
+        authStatus.setText("Đang tìm Server trong mạng LAN…");authStatus.setForeground(MUTED);box.add(authStatus);
+        retryConnectionButton=button("Thử kết nối lại",false);retryConnectionButton.setAlignmentX(Component.LEFT_ALIGNMENT);retryConnectionButton.addActionListener(e->{retryRequested=true;setStatus("Đang tìm lại Server trong mạng LAN…");startDiscoveryLoop();});box.add(Box.createVerticalStrut(6));box.add(retryConnectionButton);
         outer.add(box); return outer;
     }
     private JPanel buildDashboard() {
@@ -129,40 +141,129 @@ public final class ClientFrame extends JFrame {
         JScrollPane menuScroll=new JScrollPane(menu);menuScroll.setBorder(null);menuScroll.setOpaque(false);menuScroll.getViewport().setOpaque(false);menuScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);menuScroll.getVerticalScrollBar().setUnitIncrement(18);
         side.add(menuScroll,BorderLayout.CENTER);side.add(profile,BorderLayout.SOUTH);return side;
     }
-    private void connectToConfiguredServer() throws Exception {
-        synchronized(connectionLock) {
-            if(connection.isConnected()&&httpsApi!=null&&connectionId!=null)return;
-            httpsApi=null;connectionId=null;
-            if(connection.isConnected())connection.close();
-            String address=ClientConfig.value("CLIENT_SERVER_HOST","127.0.0.1").trim();
-            int tcpPort=ClientConfig.integer("CLIENT_SERVER_PORT",8888,1,65535);
-            int httpsPort=ClientConfig.integer("CLIENT_HTTPS_PORT",8443,1,65535);
-            javax.net.ssl.SSLContext tls=TlsSupport.clientContext(
-                    java.nio.file.Path.of(ClientConfig.value("TLS_TRUSTSTORE_PATH","config/tls/vocaclass-trust.p12")),
-                    ClientConfig.value("TLS_TRUSTSTORE_PASSWORD","").toCharArray());
-            try {
-                connection.connectTls(address,tcpPort,5000,tls.getSocketFactory());
-                Response handshake=connection.request("DEVICE_NAME",Map.of("deviceName",System.getProperty("os.name")+" / "+System.getProperty("user.name"))).get(8,java.util.concurrent.TimeUnit.SECONDS);
-                if(handshake==null||!handshake.success())throw new java.io.IOException("Server không xác nhận kết nối.");
-                JsonObject data=handshake.data()!=null&&handshake.data().isJsonObject()?handshake.data().getAsJsonObject():new JsonObject();
-                String id=data.has("connectionId")?data.get("connectionId").getAsString():null;
-                if(id==null||id.isBlank())throw new java.io.IOException("Server không gửi mã phiên Client.");
-                HttpsApiClient candidate=new HttpsApiClient(address,httpsPort,tls.getSocketFactory());
-                ApiEnvelope health=candidate.get("/api/v1/health");
-                if(!health.success())throw new java.io.IOException("HTTPS API Server không sẵn sàng.");
-                connectionId=id;httpsApi=candidate;
-            } catch(Exception exception) {
-                httpsApi=null;connectionId=null;connection.close();throw exception;
+    private synchronized void startDiscoveryLoop() {
+        if(closing||serverReady)return;
+        SwingWorker<Void,String> current=discoveryWorker;
+        if(current!=null&&!current.isDone())return;
+        SwingWorker<Void,String> worker=new SwingWorker<>() {
+            @Override protected Void doInBackground() throws Exception {
+                javax.net.ssl.SSLContext tls=TlsSupport.clientContextFromCertificateResource(TLS_CERTIFICATE_RESOURCE);
+                String expectedFingerprint=TlsSupport.certificateFingerprintFromResource(TLS_CERTIFICATE_RESOURCE);
+                int discoveryPort=ClientConfig.integer("CLIENT_DISCOVERY_PORT",vn.vocaclass.common.Protocol.LAN_DISCOVERY_PORT,1,65535);
+                while(!isCancelled()&&!serverReady) {
+                    publish("Đang tìm Server trong mạng LAN…");
+                    try {
+                        List<ServerDiscoveryClient.Candidate> found=discovery.discover(discoveryPort,1200);
+                        List<ServerDiscoveryClient.Candidate> trusted=found.stream()
+                                .filter(candidate->expectedFingerprint.equals(candidate.certificateSha256())).toList();
+                        if(!found.isEmpty()&&trusted.isEmpty()) {
+                            publish("Đã tìm thấy Server nhưng chứng chỉ không khớp. Client từ chối kết nối để bảo vệ tài khoản.");
+                        } else if(!trusted.isEmpty()) {
+                            ServerDiscoveryClient.Candidate selected=chooseServer(trusted);
+                            if(selected==null){
+                                publish("Có nhiều Server cùng mạng. Hãy chọn Server rồi nhấn Thử kết nối lại.");
+                                while(!isCancelled()&&!retryRequested)Thread.sleep(200);
+                                retryRequested=false;
+                                continue;
+                            }
+                            else {
+                                publish("Đã tìm thấy "+selected.serverName()+"; đang xác minh TLS…");
+                                try {
+                                    connectToServer(selected,tls,expectedFingerprint);
+                                    publish("Đã kết nối an toàn tới "+selected.serverName()+". Mời đăng nhập.");
+                                    return null;
+                                } catch(Exception failure) {
+                                    httpsApi=null;connectionId=null;activeServer=null;serverReady=false;connection.close();
+                                    publish(serverConnectionError(failure,selected));
+                                }
+                            }
+                        } else publish("Chưa tìm thấy Server. Client sẽ tự tìm lại…");
+                    } catch(InterruptedException interrupted) { throw interrupted; }
+                    catch(Exception failure) { publish("Lỗi khi tìm Server: "+safeMessage(failure)); }
+                    for(int waited=0;waited<3000&&!isCancelled()&&!serverReady;waited+=200) {
+                        if(retryRequested){retryRequested=false;break;}
+                        Thread.sleep(200);
+                    }
+                }
+                return null;
             }
+            @Override protected void process(List<String> messages) {
+                if(!messages.isEmpty()&&!serverReady&&!closing)setStatus(messages.get(messages.size()-1));
+            }
+            @Override protected void done() {
+                if(closing||isCancelled())return;
+                try {
+                    get();
+                    if(serverReady&&connection.isConnected()&&httpsApi!=null&&connectionId!=null){
+                        updateConnectionButtons(true);setStatus("Đã kết nối an toàn tới "+activeServer.serverName()+" ("+activeServer.address().getHostAddress()+"). Mời đăng nhập.");
+                    } else if(!closing) {
+                        serverReady=false;updateConnectionButtons(false);setStatus("Kết nối vừa bị đóng. Client đang tìm lại Server…");startDiscoveryLoop();
+                    }
+                } catch(Exception failure) {
+                    serverReady=false;updateConnectionButtons(false);setStatus("Không nạp được chứng chỉ TLS trong ứng dụng: "+safeMessage(failure));
+                }
+            }
+        };
+        discoveryWorker=worker;
+        worker.execute();
+    }
+
+    private ServerDiscoveryClient.Candidate chooseServer(List<ServerDiscoveryClient.Candidate> candidates) throws Exception {
+        if(candidates.size()==1)return candidates.get(0);
+        if(closing)return null;
+        final int[] selected={-1};
+        String[] options=candidates.stream().map(ServerDiscoveryClient.Candidate::label).toArray(String[]::new);
+        SwingUtilities.invokeAndWait(()->selected[0]=JOptionPane.showOptionDialog(this,
+                "Đã tìm thấy nhiều Server có chứng chỉ hợp lệ. Chọn Server muốn dùng:","Chọn Server VocaClass",
+                JOptionPane.DEFAULT_OPTION,JOptionPane.QUESTION_MESSAGE,null,options,options[0]));
+        return selected[0]>=0&&selected[0]<candidates.size()?candidates.get(selected[0]):null;
+    }
+
+    private void connectToServer(ServerDiscoveryClient.Candidate candidate,javax.net.ssl.SSLContext tls,
+                                  String expectedFingerprint) throws Exception {
+        synchronized(connectionLock) {
+            if(serverReady&&connection.isConnected()&&httpsApi!=null&&connectionId!=null)return;
+            if(!expectedFingerprint.equals(candidate.certificateSha256()))
+                throw new javax.net.ssl.SSLHandshakeException("Chứng chỉ Server không khớp chứng chỉ công khai trong ứng dụng.");
+            httpsApi=null;connectionId=null;activeServer=null;serverReady=false;
+            if(connection.isConnected())connection.close();
+            String address=candidate.address().getHostAddress();
+            connection.connectTlsPinned(address,candidate.tcpPort(),5000,tls.getSocketFactory());
+            Response handshake=connection.request("DEVICE_NAME",Map.of("deviceName","VocaClass Client"))
+                    .get(8,java.util.concurrent.TimeUnit.SECONDS);
+            if(handshake==null||!handshake.success())throw new java.io.IOException("Server không xác nhận kết nối.");
+            JsonObject data=handshake.data()!=null&&handshake.data().isJsonObject()?handshake.data().getAsJsonObject():new JsonObject();
+            String id=data.has("connectionId")?data.get("connectionId").getAsString():null;
+            if(id==null||id.isBlank())throw new java.io.IOException("Server không gửi mã phiên Client.");
+            HttpsApiClient candidateApi=new HttpsApiClient(address,candidate.httpsPort(),tls.getSocketFactory(),expectedFingerprint);
+            ApiEnvelope health=candidateApi.get("/api/v1/health");
+            if(!health.success())throw new java.io.IOException("HTTPS API Server không sẵn sàng.");
+            connectionId=id;httpsApi=candidateApi;activeServer=candidate;serverReady=true;
         }
     }
+
+    private static String safeMessage(Throwable failure) {
+        Throwable cause=failure;while(cause.getCause()!=null&&cause.getCause()!=cause)cause=cause.getCause();
+        String detail=cause.getMessage();return detail==null||detail.isBlank()?cause.getClass().getSimpleName():detail;
+    }
+
+    private void updateConnectionButtons(boolean ready) {
+        serverReady=ready;
+        if(!SwingUtilities.isEventDispatchThread()){SwingUtilities.invokeLater(()->updateConnectionButtons(ready));return;}
+        if(loginButton!=null)loginButton.setEnabled(ready);
+        if(registerButton!=null)registerButton.setEnabled(ready);
+        if(retryConnectionButton!=null)retryConnectionButton.setEnabled(!ready);
+    }
+
     private void login(JButton button) {
+        if(!serverReady){message("Client chưa kết nối Server. Hãy chờ tìm thấy Server hoặc nhấn Thử kết nối lại.",true);return;}
         if(identifier.getText().isBlank()||password.getPassword().length==0){message("Nhập tên đăng nhập và mật khẩu.",true);return;}
         if(button!=null)button.setEnabled(false);
-        JsonObject data=new JsonObject();data.addProperty("identifier",identifier.getText().trim());data.addProperty("password",new String(password.getPassword()));data.addProperty("deviceName",System.getProperty("os.name")+" / "+System.getProperty("user.name"));
-        callHttps("/api/v1/auth/login",data,response->{if(button!=null)button.setEnabled(true);if(!response.success()){message(response.message(),true);return;}JsonObject d=object(response.data());displayName=str(d,"displayName");username=str(d,"username");userId=num(d,"userId");accountLabel.setText(displayName+"  (@"+username+")");cards.show(root,"home");showHome();});
+        JsonObject data=new JsonObject();data.addProperty("identifier",identifier.getText().trim());data.addProperty("password",new String(password.getPassword()));data.addProperty("deviceName","VocaClass Client");
+        callHttps("/api/v1/auth/login",data,response->{if(button!=null)button.setEnabled(serverReady);if(!response.success()){message(response.message(),true);return;}JsonObject d=object(response.data());displayName=str(d,"displayName");username=str(d,"username");userId=num(d,"userId");accountLabel.setText(displayName+"  (@"+username+")");cards.show(root,"home");showHome();});
     }
     private void register() {
+        if(!serverReady){message("Client chưa kết nối Server. Hãy chờ tìm thấy Server hoặc nhấn Thử kết nối lại.",true);return;}
         JTextField name=new JTextField(),user=new JTextField(),email=new JTextField();JPasswordField pass=new JPasswordField(),confirm=new JPasswordField();
         JPanel form=new JPanel(new GridLayout(0,2,8,8));form.add(new JLabel("Tên hiển thị"));form.add(name);form.add(new JLabel("Tên tài khoản (3–50 ký tự)"));form.add(user);form.add(new JLabel("Email (không bắt buộc)"));form.add(email);form.add(new JLabel("Mật khẩu (tối thiểu 8 ký tự)"));form.add(pass);form.add(new JLabel("Xác nhận mật khẩu"));form.add(confirm);
         if(JOptionPane.showConfirmDialog(this,form,"Đăng ký tài khoản",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
@@ -367,11 +468,14 @@ public final class ClientFrame extends JFrame {
         new SwingWorker<ApiEnvelope,Void>() {
             protected ApiEnvelope doInBackground() {
                 try {
-                    connectToConfiguredServer();
+                    if(!serverReady||httpsApi==null||connectionId==null)throw new java.io.IOException("Client chưa kết nối tới Server.");
                     JsonObject body=request.deepCopy();
                     if(!"/api/v1/auth/register".equals(endpoint)) body.addProperty("connectionId",connectionId);
                     return httpsApi.post(endpoint,body);
-                } catch(Exception exception) { return new ApiEnvelope(false,serverConnectionError(exception),null); }
+                } catch(Exception exception) {
+                    connection.close();
+                    return new ApiEnvelope(false,serverConnectionError(exception,activeServer),null);
+                }
             }
             protected void done() {
                 try { ApiEnvelope response=get();if(!response.success())setStatus(response.message());done.accept(response); }
@@ -379,17 +483,13 @@ public final class ClientFrame extends JFrame {
             }
         }.execute();
     }
-    private String serverConnectionError(Throwable error) {
+    private String serverConnectionError(Throwable error,ServerDiscoveryClient.Candidate candidate) {
         Throwable cause=error;while(cause.getCause()!=null&&cause.getCause()!=cause)cause=cause.getCause();
-        String host=ClientConfig.value("CLIENT_SERVER_HOST","127.0.0.1").trim();
-        String tcpPort=ClientConfig.value("CLIENT_SERVER_PORT","8888");
-        String httpsPort=ClientConfig.value("CLIENT_HTTPS_PORT","8443");
         String detail=cause.getMessage();
-        if(cause instanceof java.net.ConnectException)detail="không có dịch vụ đang lắng nghe (kiểm tra Server và cổng mạng)";
-        else if(cause instanceof java.net.UnknownHostException)detail="không tìm thấy địa chỉ máy chủ";
-        else if(cause instanceof javax.net.ssl.SSLException)detail="lỗi bắt tay TLS hoặc chứng chỉ: "+detail;
         if(detail==null||detail.isBlank())detail=cause.getClass().getSimpleName();
-        return "Không kết nối được Server "+host+" (TCP/TLS "+tcpPort+", HTTPS "+httpsPort+"). "+detail;
+        String identity=candidate==null?"Server trong mạng LAN":candidate.serverName()+" ("+candidate.address().getHostAddress()+")";
+        String reason=cause instanceof javax.net.ssl.SSLException?"Không xác minh được chứng chỉ TLS của "+identity+": ":"Không kết nối được "+identity+": ";
+        return reason+detail+". Client sẽ tự tìm lại Server.";
     }
     private void showPage(JPanel p){content.removeAll();content.add(p);content.revalidate();content.repaint();}
     private JPanel page(String title,String subtitle){JPanel p=new JPanel(new BorderLayout(12,16));p.setBackground(CONTENT_BG);JPanel heading=new JPanel();heading.setLayout(new BoxLayout(heading,BoxLayout.Y_AXIS));heading.setOpaque(false);heading.add(label(title,24,TEXT,true));heading.add(Box.createVerticalStrut(5));heading.add(wrappedText(subtitle,13,MUTED,2));p.add(heading,BorderLayout.NORTH);return p;}

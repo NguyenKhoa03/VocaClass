@@ -12,6 +12,7 @@ import java.io.IOException;
 
 public final class Protocol {
     public static final int MAX_FRAME_CHARS = 1_048_576;
+    public static final int LAN_DISCOVERY_PORT = 8887;
     public static final Gson GSON = new GsonBuilder().serializeNulls().create();
 
     private Protocol() { }

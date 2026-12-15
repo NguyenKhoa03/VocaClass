@@ -41,16 +41,24 @@ public final class ClientConnection implements AutoCloseable {
     public void setDisconnectListener(Consumer<String> listener) { disconnectListener = listener == null ? ignored -> { } : listener; }
 
     public synchronized void connect(String host, int port, int timeoutMillis) throws IOException {
-        connect(host, port, timeoutMillis, SocketFactory.getDefault());
+        connect(host, port, timeoutMillis, SocketFactory.getDefault(), true);
     }
 
     public synchronized void connectTls(String host, int port, int timeoutMillis, SocketFactory socketFactory) throws IOException {
         if (socketFactory == null || !(socketFactory instanceof javax.net.ssl.SSLSocketFactory))
             throw new IllegalArgumentException("An SSL socket factory is required for TLS.");
-        connect(host, port, timeoutMillis, socketFactory);
+        connect(host, port, timeoutMillis, socketFactory, true);
     }
 
-    private synchronized void connect(String host, int port, int timeoutMillis, SocketFactory socketFactory) throws IOException {
+    /** Uses strict certificate pinning from the supplied SSLContext; the LAN address may change between leases. */
+    public synchronized void connectTlsPinned(String host, int port, int timeoutMillis, SocketFactory socketFactory) throws IOException {
+        if (socketFactory == null || !(socketFactory instanceof javax.net.ssl.SSLSocketFactory))
+            throw new IllegalArgumentException("An SSL socket factory is required for TLS.");
+        connect(host, port, timeoutMillis, socketFactory, false);
+    }
+
+    private synchronized void connect(String host, int port, int timeoutMillis, SocketFactory socketFactory,
+                                      boolean verifyAddressAsHostname) throws IOException {
         if (running.get()) throw new IllegalStateException("Đã kết nối tới Server.");
         if (host == null || host.isBlank()) throw new IllegalArgumentException("Nhập địa chỉ IP hoặc tên máy Server.");
         if (port < 1 || port > 65535) throw new IllegalArgumentException("Cổng phải từ 1 đến 65535.");
@@ -60,7 +68,7 @@ public final class ClientConnection implements AutoCloseable {
             newSocket.setSoTimeout(timeoutMillis);
             if (newSocket instanceof SSLSocket tlsSocket) {
                 SSLParameters parameters = tlsSocket.getSSLParameters();
-                parameters.setEndpointIdentificationAlgorithm("HTTPS");
+                parameters.setEndpointIdentificationAlgorithm(verifyAddressAsHostname ? "HTTPS" : null);
                 tlsSocket.setSSLParameters(parameters);
                 tlsSocket.startHandshake();
             }

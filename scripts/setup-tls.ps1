@@ -73,41 +73,34 @@ function Set-EnvValue([string]$Path, [string]$Name, [string]$Value) {
 $tlsDirectory = Join-Path $projectRoot 'config\tls'
 $keyStore = Join-Path $tlsDirectory 'vocaclass-server.p12'
 $certificate = Join-Path $tlsDirectory 'vocaclass-server.crt'
-$trustStore = Join-Path $tlsDirectory 'vocaclass-trust.p12'
-$existing = @(@($keyStore, $certificate, $trustStore) | Where-Object { Test-Path $_ })
+$existing = @(@($keyStore, $certificate) | Where-Object { Test-Path $_ })
 if ($existing.Count -gt 0 -and -not $Force) {
-    throw 'Đã có chứng chỉ TLS. Không ghi đè. Nếu muốn tạo lại và cập nhật cấu hình Client, chạy lại với tham số -Force.'
+    throw 'Đã có chứng chỉ TLS. Không ghi đè. Nếu muốn tạo lại chứng chỉ, chạy lại với tham số -Force.'
 }
 if ($Force) {
-    foreach ($path in @($keyStore, $certificate, $trustStore)) {
+    foreach ($path in @($keyStore, $certificate)) {
         if (Test-Path $path) { Remove-Item -LiteralPath $path -Force }
     }
 }
 New-Item -ItemType Directory -Path $tlsDirectory -Force | Out-Null
 
 $serverPassword = New-LocalPassword
-$clientPassword = New-LocalPassword
 $san = "SAN=ip:$ServerIp,ip:127.0.0.1,dns:localhost"
 Invoke-Keytool @('-genkeypair', '-alias', 'vocaclass-server', '-keyalg', 'RSA', '-keysize', '3072',
     '-validity', '825', '-storetype', 'PKCS12', '-keystore', $keyStore, '-storepass', $serverPassword,
     '-keypass', $serverPassword, '-dname', 'CN=VocaClass Server', '-ext', $san, '-noprompt')
 Invoke-Keytool @('-exportcert', '-rfc', '-alias', 'vocaclass-server', '-keystore', $keyStore,
     '-storepass', $serverPassword, '-file', $certificate)
-Invoke-Keytool @('-importcert', '-noprompt', '-alias', 'vocaclass-server', '-file', $certificate,
-    '-storetype', 'PKCS12', '-keystore', $trustStore, '-storepass', $clientPassword)
 
 $serverConfig = Join-Path $projectRoot 'config\server.env'
-$clientConfig = Join-Path $projectRoot 'config\client.env'
+$resourceDirectory = Join-Path $projectRoot 'src\main\resources\tls'
+New-Item -ItemType Directory -Path $resourceDirectory -Force | Out-Null
+Copy-Item -LiteralPath $certificate -Destination (Join-Path $resourceDirectory 'vocaclass-server.crt') -Force
 Set-EnvValue $serverConfig 'TLS_KEYSTORE_PATH' 'config/tls/vocaclass-server.p12'
 Set-EnvValue $serverConfig 'TLS_KEYSTORE_PASSWORD' $serverPassword
-Set-EnvValue $clientConfig 'CLIENT_SERVER_HOST' $ServerIp
-Set-EnvValue $clientConfig 'CLIENT_SERVER_PORT' '8888'
-Set-EnvValue $clientConfig 'CLIENT_HTTPS_PORT' '8443'
-Set-EnvValue $clientConfig 'TLS_TRUSTSTORE_PATH' 'config/tls/vocaclass-trust.p12'
-Set-EnvValue $clientConfig 'TLS_TRUSTSTORE_PASSWORD' $clientPassword
 
 Write-Host ''
 Write-Host 'Đã tạo chứng chỉ TLS và cập nhật cấu hình TCP/TLS + HTTPS.'
-Write-Host 'Giữ vocaclass-server.p12 trên máy Server; không gửi file này cho Client.'
-Write-Host 'Để kết nối từ máy khác, chép config/client.env và config/tls/vocaclass-trust.p12 sang đúng các đường dẫn tương ứng trên máy Client.'
-Write-Host 'Nếu tạo lại chứng chỉ bằng -Force, cần chép lại cấu hình Client và truststore mới.'
+Write-Host 'Giữ config/tls/vocaclass-server.p12 trên máy Server; tuyệt đối không đưa file chứa private key lên Git.'
+Write-Host 'Chứng chỉ công khai đã được chép vào src/main/resources/tls/vocaclass-server.crt để Maven đóng gói cùng Client.'
+Write-Host 'Sau khi đổi chứng chỉ, chạy mvn clean package và phân phối bản build có certificate resource mới tới các Client.'

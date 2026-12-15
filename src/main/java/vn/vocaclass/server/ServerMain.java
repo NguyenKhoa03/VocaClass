@@ -42,11 +42,17 @@ public final class ServerMain {
     private static void startNetworkServices(TcpServer server, HttpsApiServer httpsApi) throws Exception {
         int tcpPort = AppConfig.integer("SERVER_PORT", 8888, 1, 65535);
         int httpsPort = AppConfig.integer("HTTPS_PORT", 8443, 1, 65535);
+        int discoveryPort = AppConfig.integer("DISCOVERY_PORT", vn.vocaclass.common.Protocol.LAN_DISCOVERY_PORT, 1, 65535);
         String storePassword = AppConfig.value("TLS_KEYSTORE_PASSWORD", "");
-        SSLContext tls = TlsSupport.serverContext(
-                Path.of(AppConfig.value("TLS_KEYSTORE_PATH", "config/tls/vocaclass-server.p12")),
-                storePassword.toCharArray());
-        server.start(tcpPort, tls);
+        Path keyStore = Path.of(AppConfig.value("TLS_KEYSTORE_PATH", "config/tls/vocaclass-server.p12"));
+        char[] password = storePassword.toCharArray();
+        SSLContext tls;
+        String fingerprint;
+        try {
+            tls = TlsSupport.serverContext(keyStore, password);
+            fingerprint = TlsSupport.serverCertificateFingerprint(keyStore, password);
+        } finally { java.util.Arrays.fill(password, '\0'); }
+        server.startWithDiscovery(tcpPort, tls, httpsPort, discoveryPort, fingerprint);
         try {
             httpsApi.start(httpsPort, tls);
         } catch (Exception exception) {

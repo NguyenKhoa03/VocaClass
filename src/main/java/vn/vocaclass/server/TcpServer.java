@@ -29,6 +29,7 @@ public final class TcpServer implements AutoCloseable {
     private volatile ServerSocket serverSocket;
     private volatile ExecutorService workers;
     private volatile Thread acceptThread;
+    private volatile UdpDiscoveryServer discoveryServer;
     private volatile Consumer<ClientPeer> disconnectListener = ignored -> { };
 
     public TcpServer(int maxClients, ConnectionRegistry connections, RequestHandler handler) {
@@ -66,6 +67,22 @@ public final class TcpServer implements AutoCloseable {
         acceptThread = new Thread(this::acceptLoop, "vocaclass-tcp-accept");
         acceptThread.setDaemon(true);
         acceptThread.start();
+    }
+
+    /** Starts TCP/TLS together with the nonce-based UDP LAN discovery responder. */
+    public synchronized void startWithDiscovery(int tcpPort, SSLContext tlsContext, int httpsPort,
+                                                int discoveryPort, String certificateFingerprint) throws IOException {
+        if (isRunning()) throw new IllegalStateException("Server is already running.");
+        start(tcpPort, tlsContext);
+        UdpDiscoveryServer discovery = new UdpDiscoveryServer(listeningPort(), httpsPort, certificateFingerprint);
+        try {
+            discovery.start(discoveryPort);
+            discoveryServer = discovery;
+        } catch (IOException | RuntimeException exception) {
+            discovery.close();
+            stop();
+            throw exception;
+        }
     }
 
     private void acceptLoop() {
@@ -153,6 +170,9 @@ public final class TcpServer implements AutoCloseable {
     }
 
     public synchronized void stop() {
+        UdpDiscoveryServer discovery = discoveryServer;
+        discoveryServer = null;
+        if (discovery != null) discovery.close();
         ServerSocket server = serverSocket;
         serverSocket = null;
         if (server != null) {
@@ -170,6 +190,7 @@ public final class TcpServer implements AutoCloseable {
 
     public boolean isRunning() { return serverSocket != null && !serverSocket.isClosed(); }
     public int listeningPort() { return isRunning() ? serverSocket.getLocalPort() : -1; }
+    public int discoveryPort() { UdpDiscoveryServer current = discoveryServer; return current == null ? -1 : current.listeningPort(); }
     @Override public void close() { stop(); }
 
     private static void closeQuietly(Socket socket) {

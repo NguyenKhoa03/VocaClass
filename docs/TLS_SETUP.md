@@ -1,76 +1,54 @@
-# Cấu hình TLS cho Server và Client
+# Cấu hình TLS và Server discovery
 
-VocaClass dùng chung một chứng chỉ X.509 cho TCP/TLS và HTTPS. Server giữ file chứa private key; mỗi Client chỉ cần truststore chứa chứng chỉ công khai. Không gửi file `vocaclass-server.p12` cho Client.
+VocaClass dùng TCP/TLS `8888`, HTTPS/TLS `8443` và UDP Broadcast discovery `8887`. Client tải chứng chỉ X.509 công khai từ classpath trong ứng dụng; không đọc `config/tls` hoặc phụ thuộc thư mục chạy. TrustManager vẫn kiểm tra chứng chỉ X.509, Client chỉ tin đúng chứng chỉ công khai được đóng gói. TCP/TLS và HTTPS kiểm tra pin chứng chỉ này; không dùng trust-all.
 
-## 1. Tạo chứng chỉ trên máy Server
+## Tạo hoặc đổi chứng chỉ trên máy Server
 
-Nếu Server báo `TLS store file not found: config/tls/vocaclass-server.p12`, chứng chỉ chưa được tạo. Mở PowerShell tại thư mục dự án và chạy lệnh sau, thay IP bằng IPv4 LAN của máy Server (xem bằng `ipconfig`):
+Tạo/cấu hình chứng chỉ một lần trên laptop Server, từ thư mục dự án:
 
 ```powershell
 .\scripts\setup-tls.ps1 -ServerIp 192.168.1.20
 ```
 
-Script tạo keystore/truststore với mật khẩu ngẫu nhiên, cập nhật các dòng TLS trong `config/server.env`, đồng thời tạo `config/client.env`. Các thiết lập Database đang có trong `server.env` được giữ nguyên. Khi dùng Client trên máy khác, chỉ chép `config/client.env` và `config/tls/vocaclass-trust.p12` sang máy đó; không gửi `vocaclass-server.p12`.
+Thay IP ví dụ bằng IPv4 LAN hiện tại của Server. Script giữ private keystore trong `config/tls/vocaclass-server.p12`, cập nhật `config/server.env`, xuất chứng chỉ công khai và chép chứng chỉ đó vào `src/main/resources/tls/vocaclass-server.crt`. Private keystore và file cấu hình bí mật bị `.gitignore` loại khỏi Git.
 
-Script không ghi đè chứng chỉ đã có. Chỉ dùng `-Force` khi muốn tạo lại chứng chỉ; lúc đó cần chép lại `client.env` và truststore mới tới mọi Client.
+Sau khi đổi hoặc tạo lại chứng chỉ, build lại bằng `mvn clean package`. Chứng chỉ công khai trong `src/main/resources/tls/vocaclass-server.crt` phải được chia sẻ cùng bản Client mới (commit/push file công khai rồi pull ở máy Client, hoặc phân phối JAR mới). Không chia sẻ `vocaclass-server.p12`. Với chứng chỉ hiện có của dự án, resource công khai đã được đưa vào Git để Client sau khi pull xác thực được Server mà không cần truststore rời.
 
-### Tạo thủ công
-
-Chạy PowerShell tại thư mục gốc dự án. Thay `192.168.1.20` bằng IPv4 LAN thực tế của laptop Server. Nếu IP DHCP thay đổi, cần tạo lại chứng chỉ hoặc cấp IP cố định.
-
-```powershell
-New-Item -ItemType Directory -Force config/tls
-keytool -genkeypair -alias vocaclass-server -keyalg RSA -keysize 3072 -validity 825 `
-  -storetype PKCS12 -keystore config/tls/vocaclass-server.p12 `
-  -storepass "REPLACE_WITH_SERVER_STORE_PASSWORD" -keypass "REPLACE_WITH_SERVER_STORE_PASSWORD" `
-  -dname "CN=VocaClass Server" `
-  -ext "SAN=ip:192.168.1.20,ip:127.0.0.1,dns:localhost"
-
-keytool -exportcert -rfc -alias vocaclass-server `
-  -keystore config/tls/vocaclass-server.p12 -storepass "REPLACE_WITH_SERVER_STORE_PASSWORD" `
-  -file config/tls/vocaclass-server.crt
-
-keytool -importcert -noprompt -alias vocaclass-server -file config/tls/vocaclass-server.crt `
-  -storetype PKCS12 -keystore config/tls/vocaclass-trust.p12 `
-  -storepass "REPLACE_WITH_CLIENT_TRUSTSTORE_PASSWORD"
-```
-
-Dùng đúng mật khẩu keystore cho `-storepass` và `-keypass`. Truststore có mật khẩu riêng. Thay các placeholder trước khi chạy; không commit mật khẩu hoặc file trong `config/tls/`.
-
-## 2. Cấu hình
-
-Trên máy Server, sao chép `config/server.env.example` thành `config/server.env`, điền thông tin MySQL và đặt:
+Trên máy Server, `config/server.env` cần thông tin MySQL và keystore. Các cổng mặc định:
 
 ```properties
 SERVER_PORT=8888
 HTTPS_PORT=8443
+DISCOVERY_PORT=8887
 TLS_KEYSTORE_PATH=config/tls/vocaclass-server.p12
-TLS_KEYSTORE_PASSWORD=<cùng mật khẩu đã dùng tạo server.p12>
+TLS_KEYSTORE_PASSWORD=<mật khẩu keystore>
 ```
 
-Trên mỗi máy Client, người cài đặt sao chép `config/client.env.example` thành `config/client.env`, đặt `CLIENT_SERVER_HOST` là IP LAN của Server, chép riêng file công khai `vocaclass-trust.p12` vào đường dẫn đã cấu hình và đặt mật khẩu truststore tương ứng. Tệp này là cấu hình nội bộ; người dùng Client không thấy màn hình IP/port và không đọc DB credentials trong `server.env`.
+Không đưa file `config/server.env` hay private keystore lên Git. Client không cần `config/client.env`, IP, port, truststore path hoặc truststore password.
 
-Chứng chỉ phải chứa SAN khớp `CLIENT_SERVER_HOST`. Ví dụ cấu hình Client dùng `192.168.1.20` thì SAN phải có `ip:192.168.1.20`. Java kiểm tra cả chuỗi tin cậy và hostname/IP; không có chế độ bỏ qua xác minh chứng chỉ.
+## Tự tìm Server
 
-## 3. Luồng giao tiếp
+Server mở TCP/TLS, HTTPS và UDP responder sau khi khởi động. Client gửi nonce qua broadcast tới các interface IPv4 đang hoạt động, thu thập phản hồi trong thời gian ngắn rồi đối chiếu fingerprint được Server công bố với chứng chỉ đã đóng gói. Một Server hợp lệ được kết nối tự động. Nếu có nhiều Server cùng chứng chỉ, Client yêu cầu chọn một Server; nếu fingerprint không khớp hoặc TLS handshake thất bại, Client từ chối kết nối. Khi chưa thấy Server hoặc mất kết nối, Client tiếp tục dò lại; nút **Thử kết nối lại** yêu cầu dò ngay.
+
+UDP chỉ dùng để tìm endpoint, không gửi tài khoản hay dữ liệu học. Đăng nhập/đăng ký vẫn đi qua HTTPS; sau khi xác minh pin TLS, Java xác thực chứng chỉ rồi Client gửi request. Socket TCP/TLS dùng cùng chứng chỉ đã pin.
+
+Nếu Windows Firewall chặn kết nối vào, cần cho phép Java/Server nhận TCP `8888`, TCP `8443` và UDP `8887` trên mạng Private. Không cần mở Database `3306` ra LAN; chỉ Server kết nối MySQL.
+
+## Luồng giao tiếp
 
 | Chức năng | Kênh | Cổng mặc định |
 | --- | --- | ---: |
-| Kết nối, heartbeat, presence, phòng, thành viên, bắt đầu thi, gửi câu trả lời, kết quả thời gian thực | TCP Socket bọc TLS, JSON lines | 8888 |
-| Đăng ký, đăng nhập, tra từ vựng, lịch sử học tập | HTTPS API có TLS | 8443 |
-| Tài khoản MySQL/JDBC và DAO | Chỉ phía Server | MySQL cục bộ |
+| Tìm Server trong LAN | UDP Broadcast, nonce + endpoint/fingerprint | 8887 |
+| Heartbeat, phòng, thành viên, thi và cập nhật kết quả | TCP Socket/TLS, JSON lines | 8888 |
+| Đăng ký, đăng nhập, tra từ vựng, lịch sử | HTTPS API/TLS | 8443 |
+| MySQL/JDBC | Chỉ tiến trình Server | 3306 nội bộ |
 
-Đăng nhập HTTPS gắn vào socket TCP/TLS đang mở bằng mã kết nối ngẫu nhiên; mật khẩu không được gửi trong JSON TCP. Cả hai listener chạy trong cùng Server Java và dùng chung DAO/Database.
-
-## 4. Kiểm tra
-
-Sau khi đăng nhập Admin, Server tự bật hai listener trong console. Nếu cần bật lại sau khi cấu hình TLS:
+## Kiểm tra
 
 ```powershell
 Test-NetConnection 127.0.0.1 -Port 8888
 Test-NetConnection 127.0.0.1 -Port 8443
-curl.exe --cacert config/tls/vocaclass-server.crt https://127.0.0.1:8443/api/v1/health
-mvn -Dtest=TlsTransportIntegrationTest test
+mvn -Dtest=TlsTransportIntegrationTest,ServerDiscoveryTest test
 ```
 
-Hai lệnh cổng chỉ xác nhận listener nhận TCP. `curl --cacert` xác minh HTTPS bằng chứng chỉ Server. Maven integration test tạo chứng chỉ tạm, thực hiện TLS handshake, gửi JSON qua TCP/TLS và gọi health/login route qua HTTPS; test này không truy cập MySQL.
+Trên cùng máy, Client tìm Server qua loopback và/hoặc broadcast cục bộ. Giữa hai máy, cả hai cần vào cùng LAN/Wi-Fi có cho phép thiết bị liên lạc trực tiếp; Wi-Fi guest/client-isolation có thể chặn UDP discovery và kết nối ngang hàng. Đây vẫn là kết nối LAN, không mở public IP.

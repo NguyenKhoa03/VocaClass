@@ -108,15 +108,22 @@ public final class ServerFrame extends JFrame {
         if (!requireAdmin()) return;
         int port = AppConfig.integer("SERVER_PORT", 8888, 1, 65535);
         int httpsPort = AppConfig.integer("HTTPS_PORT", 8443, 1, 65535);
+        int discoveryPort = AppConfig.integer("DISCOVERY_PORT", vn.vocaclass.common.Protocol.LAN_DISCOVERY_PORT, 1, 65535);
         try {
             String storePassword = AppConfig.value("TLS_KEYSTORE_PASSWORD", "");
-            SSLContext tls = vn.vocaclass.common.TlsSupport.serverContext(
-                    Path.of(AppConfig.value("TLS_KEYSTORE_PATH", "config/tls/vocaclass-server.p12")), storePassword.toCharArray());
-            server.start(port, tls);
+            Path keyStore = Path.of(AppConfig.value("TLS_KEYSTORE_PATH", "config/tls/vocaclass-server.p12"));
+            char[] password = storePassword.toCharArray();
+            SSLContext tls;
+            String fingerprint;
+            try {
+                tls = vn.vocaclass.common.TlsSupport.serverContext(keyStore, password);
+                fingerprint = vn.vocaclass.common.TlsSupport.serverCertificateFingerprint(keyStore, password);
+            } finally { java.util.Arrays.fill(password, '\0'); }
+            server.startWithDiscovery(port, tls, httpsPort, discoveryPort, fingerprint);
             try { httpsApi.start(httpsPort, tls); }
             catch (Exception exception) { server.stop(); throw exception; }
             expiryMonitor.start();
-            serverState.setText("● TCP/TLS :" + server.listeningPort() + "  •  HTTPS :" + httpsApi.listeningPort());
+            serverState.setText("● TCP/TLS :" + server.listeningPort() + "  •  HTTPS :" + httpsApi.listeningPort() + "  •  LAN :" + server.discoveryPort());
             serverState.setForeground(Color.BLACK); button.setText("Dừng Server");
         } catch (Exception ex) {
             String message = "Không khởi động được Server: " + (ex.getMessage() == null ? "hãy kiểm tra cấu hình TLS và cổng mạng." : ex.getMessage());

@@ -7,8 +7,8 @@
 1. Tạo database từ [database/IMPORT_GUIDE.md](database/IMPORT_GUIDE.md).
 2. Sao chép `config/server.env.example` thành `config/server.env`, cấu hình MySQL và TLS theo [hướng dẫn TLS](docs/TLS_SETUP.md). Server là bên duy nhất kết nối DB.
 3. Chạy `mvn clean package`, sau đó chạy `vn.vocaclass.server.ServerMain` từ IDE hoặc dùng lệnh bên dưới.
-4. Server hiện màn hình đăng nhập Admin riêng. Sau khi đăng nhập, console tự bật TCP/TLS cổng 8888 và HTTPS cổng 8443.
-5. Chạy Client riêng. Client tự kết nối theo `config/client.env` nội bộ rồi hiển thị username/password; người dùng không nhập địa chỉ mạng. Đăng ký/đăng nhập, từ vựng và lịch sử đi qua HTTPS; phòng và thi nhóm đi qua TCP/TLS.
+4. Server khởi động TCP/TLS cổng 8888, HTTPS cổng 8443 và UDP discovery cổng 8887, rồi hiện màn hình đăng nhập Admin riêng.
+5. Chạy Client riêng. Client tự dò Server bằng UDP Broadcast, xác minh chứng chỉ công khai được đóng gói cùng ứng dụng rồi mở màn hình username/password; người dùng không nhập IP, port hoặc truststore. Đăng ký/đăng nhập, từ vựng và lịch sử đi qua HTTPS; phòng và thi nhóm đi qua TCP/TLS.
 
 ```powershell
 java -cp target/vocaclass-network-app-1.0.0.jar vn.vocaclass.server.ServerMain
@@ -36,4 +36,4 @@ Lệnh Maven: `mvn clean package`. Trong VS Code dùng Run/Debug Configuration `
 
 ## Giới hạn hiện tại
 
-Chứng chỉ tự ký cần được tin cậy bằng truststore của Client và phải có SAN khớp IP/tên máy Server. Hiện hướng dẫn chỉ nhắm đến LAN; chưa thiết lập Public IP hay chứng chỉ CA công khai. Nghiệp vụ nhóm thi/lịch sử bền vững qua MySQL, còn socket/broadcast là runtime trong RAM. Mật khẩu khởi tạo Admin `123` chỉ dùng lần đầu; hãy đổi thành mật khẩu riêng.
+Client chỉ chấp nhận chứng chỉ TLS công khai được pin trong ứng dụng; khi thay chứng chỉ, cần cập nhật resource công khai và phân phối lại bản Client. Hướng dẫn chỉ nhắm đến LAN; chưa thiết lập Public IP hay chứng chỉ CA công khai. Nghiệp vụ nhóm thi/lịch sử bền vững qua MySQL, còn socket/broadcast là runtime trong RAM. Mật khẩu khởi tạo Admin `123` chỉ dùng lần đầu; hãy đổi thành mật khẩu riêng.
