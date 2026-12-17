@@ -366,13 +366,8 @@ public final class ClientFrame extends JFrame {
         addVocabularyText(item,"Nghĩa",str(value,"meaningVi"),true);
         addVocabularyText(item,"Ví dụ",str(value,"exampleEn"),false);
         String translation=str(value,"exampleVi");addVocabularyText(item,"Dịch ví dụ",translation.isBlank()?"Chưa có trong bộ dữ liệu này.":translation,false);
-        JPanel tags=new JPanel(new FlowLayout(FlowLayout.LEFT,6,5));tags.setOpaque(false);
-        String cefr=str(value,"cefrLevel");if(!cefr.isBlank())tags.add(vocabularyTag("CEFR  "+cefr,ClientTheme.CREAM,Color.BLACK));
-        String category=str(value,"category");if(!category.isBlank())tags.add(vocabularyTag(category+"  •  "+str(value,"difficulty"),ClientTheme.LIGHT_BLUE,ClientTheme.NAVY));
-        if(tags.getComponentCount()>0){tags.setAlignmentX(Component.LEFT_ALIGNMENT);item.add(tags);}
         return item;
     }
-    private JLabel vocabularyTag(String text,Color background,Color foreground){JLabel tag=label(text,11,foreground,true);tag.setOpaque(true);tag.setBackground(background);tag.setBorder(new EmptyBorder(4,8,4,8));return tag;}
     private static String formatIpa(String transcription){if(transcription==null||transcription.isBlank())return "";StringJoiner formatted=new StringJoiner("  ·  ");for(String item:transcription.split("\\s*;\\s*")){String value=item.trim();if(value.isEmpty())continue;formatted.add(value.startsWith("/")&&value.endsWith("/")?value:"/"+value+"/");}return formatted.toString();}
     private void addVocabularyText(JPanel card,String heading,String text,boolean bold) {
         if(text==null||text.isBlank())return;
@@ -447,9 +442,10 @@ public final class ClientFrame extends JFrame {
         for(JsonElement element:questions){
             if(!element.isJsonObject())continue;JsonObject question=element.getAsJsonObject();JPanel card=card();card.setLayout(new BoxLayout(card,BoxLayout.Y_AXIS));card.setBorder(new EmptyBorder(12,14,12,14));
             String promptText="Câu "+num(question,"position")+": "+str(question,"prompt");card.add(wrappedText(promptText,15,TEXT,wrappedLineCount(promptText,15,false,680)));card.add(Box.createVerticalStrut(6));
-            String outcome=str(question,"outcome");boolean unanswered="UNANSWERED".equals(outcome);Color outcomeColor=Color.BLACK;
+            String outcome=str(question,"outcome");boolean unanswered="UNANSWERED".equals(outcome);
+            Color outcomeColor="CORRECT".equals(outcome)?new Color(32,130,78):"INCORRECT".equals(outcome)?new Color(194,55,55):MUTED;
             card.add(label(unanswered?"Chưa trả lời":"CORRECT".equals(outcome)?"Đúng":"Sai",13,outcomeColor,true));
-            JsonArray options=array(question,"options");for(JsonElement optionElement:options){if(!optionElement.isJsonObject())continue;JsonObject option=optionElement.getAsJsonObject();boolean correct=bool(option,"correct"),selected=bool(option,"selected");String prefix=(correct?"✓ Đáp án đúng  ":"")+(selected?"• Bạn đã chọn  ":"");String optionText=prefix+str(option,"text");card.add(wrappedText(optionText,14,Color.BLACK,wrappedLineCount(optionText,14,false,680)));}
+            JsonArray options=array(question,"options");for(JsonElement optionElement:options){if(!optionElement.isJsonObject())continue;JsonObject option=optionElement.getAsJsonObject();boolean correct=bool(option,"correct"),selected=bool(option,"selected");Color optionColor=correct?new Color(32,130,78):selected?new Color(194,55,55):TEXT;String prefix=(correct?"✓ Đáp án đúng  ":"")+(selected?(correct?"✓ Bạn đã chọn  ":"✗ Bạn đã chọn  "):"");String optionText=prefix+str(option,"text");card.add(wrappedText(optionText,14,optionColor,wrappedLineCount(optionText,14,false,680)));}
             card.setAlignmentX(Component.LEFT_ALIGNMENT);content.add(card);content.add(Box.createVerticalStrut(10));
         }
         JScrollPane scroll=new JScrollPane(content);scroll.setBorder(BorderFactory.createEmptyBorder());scroll.getViewport().setBackground(CONTENT_BG);scroll.setPreferredSize(new Dimension(760,540));dialog.add(scroll,BorderLayout.CENTER);
@@ -579,11 +575,10 @@ public final class ClientFrame extends JFrame {
                 addVocabularyText(answer,"Ví dụ",str(current,"exampleEn"),false);
                 addVocabularyText(answer,"Dịch",str(current,"exampleVi"),false);
             }
-            reveal.setVisible(!revealed);review.setEnabled(revealed);remembered.setEnabled(revealed);
+            reveal.setVisible(!revealed);review.setEnabled(true);remembered.setEnabled(true);
             answer.revalidate();answer.repaint();revalidate();repaint();
         }
         private void record(boolean rememberedAnswer){
-            if(!revealed)return;
             if(rememberedAnswer)rememberedCount++;else reviewCount++;
             position++;
             if(position>=deck.size()){

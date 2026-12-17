@@ -1,0 +1,168 @@
+{
+  "input": "E:\\taixuong\\BaoCaoHocPhanLTM.docx",
+  "fonts_by_char_count": {},
+  "direct_run_formatting_runs": 552,
+  "direct_paragraph_formatting_paragraphs": 837,
+  "heading_like_paragraphs_not_heading_style": [
+    {
+      "para_index": 6,
+      "text": "\u0110\u1ed2 \u00c1N M\u00d4N H\u1eccC L\u1eacP TR\u00ccNH M\u1ea0NG",
+      "style": "Normal"
+    },
+    {
+      "para_index": 8,
+      "text": "S\u1eec D\u1ee4NG GIAO TH\u1ee8C TCP/UDP \u0110\u1ec2 X\u00c2Y D\u1ef0NG M\u1ea0NG X\u00c3 H\u1ed8I",
+      "style": "Normal"
+    },
+    {
+      "para_index": 10,
+      "text": "Sinh vi\u00ean th\u1ef1c hi\u1ec7n:\t\u0110\u1eb7ng C\u00f4ng T\u00f9ng \u2013 24IT300",
+      "style": "Normal"
+    },
+    {
+      "para_index": 12,
+      "text": "L\u1edbp:\t24JIT",
+      "style": "Normal"
+    },
+    {
+      "para_index": 14,
+      "text": "Gi\u1ea3ng vi\u00ean h\u01b0\u1edbng d\u1eabn:\tThS. Nguy\u1ec5n Thanh C\u1ea9m",
+      "style": "Normal"
+    },
+    {
+      "para_index": 21,
+      "text": "\u0110\u1ed2 \u00c1N M\u00d4N H\u1eccC L\u1eacP TR\u00ccNH M\u1ea0NG",
+      "style": "Normal"
+    },
+    {
+      "para_index": 25,
+      "text": "Sinh vi\u00ean th\u1ef1c hi\u1ec7n:\t\u0110\u1eb7ng C\u00f4ng T\u00f9ng \u2013 24IT300",
+      "style": "Normal"
+    },
+    {
+      "para_index": 27,
+      "text": "L\u1edbp:\t24JIT",
+      "style": "Normal"
+    },
+    {
+      "para_index": 29,
+      "text": "Gi\u1ea3ng vi\u00ean h\u01b0\u1edbng d\u1eabn:\tThS. Nguy\u1ec5n Thanh C\u1ea9m",
+      "style": "Normal"
+    },
+    {
+      "para_index": 555,
+      "text": "T\u1eeb vi\u1ebft t\u1eaft",
+      "style": "Table Paragraph"
+    },
+    {
+      "para_index": 556,
+      "text": "Gi\u1ea3i th\u00edch",
+      "style": "Table Paragraph"
+    },
+    {
+      "para_index": 597,
+      "text": "T\u1ea7ng",
+      "style": "Table Paragraph"
+    },
+    {
+      "para_index": 598,
+      "text": "T\u00ean t\u1ea7ng",
+      "style": "Table Paragraph"
+    },
+    {
+      "para_index": 599,
+      "text": "Ch\u1ee9c n\u0103ng ch\u00ednh",
+      "style": "Table Paragraph"
+    },
+    {
+      "para_index": 621,
+      "text": "T\u1ea7ng",
+      "style": "Table Paragraph"
+    },
+    {
+      "para_index": 622,
+      "text": "Ch\u1ee9c n\u0103ng",
+      "style": "Table Paragraph"
+    },
+    {
+      "para_index": 623,
+      "text": "V\u00ed d\u1ee5",
+      "style": "Table Paragraph"
+    },
+    {
+      "para_index": 636,
+      "text": "Ti\u00eau ch\u00ed",
+      "style": "Table Paragraph"
+    },
+    {
+      "para_index": 637,
+      "text": "P2P",
+      "style": "Table Paragraph"
+    },
+    {
+      "para_index": 638,
+      "text": "Client \u2013 Server",
+      "style": "Table Paragraph"
+    }
+  ],
+  "examples": {
+    "direct_paragraph_formatting": [
+      {
+        "para_index": 1,
+        "text": "",
+        "style": "Body Text"
+      },
+      {
+        "para_index": 2,
+        "text": "",
+        "style": "Body Text"
+      },
+      {
+        "para_index": 3,
+        "text": "",
+        "style": "Body Text"
+      },
+      {
+        "para_index": 4,
+        "text": "",
+        "style": "Normal"
+      },
+      {
+        "para_index": 5,
+        "text": "",
+        "style": "Body Text"
+      }
+    ],
+    "direct_run_formatting": [
+      {
+        "para_index": 6,
+        "run_text": "\u0110\u1ed2 \u00c1N M\u00d4N H\u1eccC L\u1eacP",
+        "style": "Normal"
+      },
+      {
+        "para_index": 6,
+        "run_text": " ",
+        "style": "Normal"
+      },
+      {
+        "para_index": 6,
+        "run_text": "TR\u00ccNH",
+        "style": "Normal"
+      },
+      {
+        "para_index": 6,
+        "run_text": " M\u1ea0NG",
+        "style": "Normal"
+      },
+      {
+        "para_index": 8,
+        "run_text": "S\u1eec D\u1ee4NG GIAO TH\u1ee8C ",
+        "style": "Normal"
+      }
+    ]
+  },
+  "notes": [
+    "Direct formatting is not always wrong, but it often causes inconsistent output when templates change.",
+    "Heading-like paragraphs not using Heading styles can break TOC and accessibility."
+  ]
+}

@@ -1,0 +1,212 @@
+' VocaClass — các biểu đồ được đối chiếu với mã nguồn trong workspace
+
+@startuml VocaClass_UseCase
+left to right direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+actor "Người học" as Learner
+actor "Quản trị viên" as Admin
+rectangle "Ứng dụng học từ vựng VocaClass" {
+  usecase "Tìm máy chủ trong LAN\n(UDP Broadcast)" as U1
+  usecase "Đăng ký, đăng nhập\n(HTTPS/TLS)" as U2
+  usecase "Tra cứu từ, học theo chủ đề\n(HTTPS/TLS)" as U3
+  usecase "Xem lịch sử, ôn lại bài thi\n(HTTPS/TLS)" as U4
+  usecase "Tạo, tìm, tham gia hoặc rời phòng\n(TCP/TLS)" as U5
+  usecase "Làm bài thi nhóm, gửi câu trả lời\n(TCP/TLS)" as U6
+  usecase "Xem kết quả và bảng xếp hạng\n(TCP/TLS)" as U7
+  usecase "Đăng xuất" as U8
+  usecase "Quản lý tài khoản người dùng" as U9
+  usecase "Quản lý phòng, theo dõi kết nối" as U10
+}
+Learner --> U1
+Learner --> U2
+Learner --> U3
+Learner --> U4
+Learner --> U5
+Learner --> U6
+Learner --> U7
+Learner --> U8
+Admin --> U9
+Admin --> U10
+@enduml
+
+@startuml VocaClass_Sequence_HTTPS
+autonumber
+actor "Người học" as User
+participant "VocaClass Client\n(Swing)" as Client
+participant "UDP Discovery\n:8887" as Discovery
+participant "TCP/TLS Server\n:8888" as Tcp
+participant "HTTPS API\n:8443" as Https
+participant "ConnectionRegistry\nvà DAO" as Service
+database "MySQL" as DB
+User -> Client: Nhập thông tin đăng nhập
+Client -> Discovery: Broadcast yêu cầu tìm Server
+Discovery --> Client: Endpoint và fingerprint chứng chỉ
+Client -> Tcp: Bắt tay TLS, mở socket
+Client -> Tcp: DEVICE_NAME (JSON line)
+Tcp --> Client: RESPONSE chứa connectionId
+Client -> Https: GET /api/v1/health
+Https --> Client: 200 OK
+Client -> Https: POST /api/v1/auth/login\nconnectionId, identifier, password
+Https -> Service: Tìm peer, đối chiếu IP, xác thực
+Service -> DB: Đọc tài khoản, ghi login_history
+DB --> Service: Hồ sơ và session
+Service --> Https: Kết quả xác thực
+Https --> Client: JSON success và hồ sơ
+User -> Client: Nhập từ hoặc nghĩa, chọn CEFR
+Client -> Https: POST /api/v1/vocabulary/search
+Https -> Service: Kiểm tra session, tìm từ
+Service -> DB: Truy vấn vocabulary
+DB --> Service: Từ, IPA, nghĩa, ví dụ
+Service --> Https: Danh sách kết quả
+Https --> Client: JSON items
+Client --> User: Hiển thị thẻ từ vựng
+@enduml
+
+@startuml VocaClass_Sequence_TCP_Exam
+autonumber
+actor "Chủ phòng" as Owner
+actor "Người tham gia" as Learner
+participant "Client A/B" as Client
+participant "TCP/TLS Server\nApplicationService" as Server
+participant "RoomDao / ExamDao" as Dao
+database "MySQL" as DB
+Owner -> Client: Tạo phòng, số câu, thời lượng
+Client -> Server: ROOM_CREATE (TCP/TLS)
+Server -> Dao: Tạo phòng
+Dao -> DB: INSERT rooms
+DB --> Dao: roomId, roomCode
+Dao --> Server: Thông tin phòng
+Server --> Client: RESPONSE thành công
+Learner -> Client: Nhập mã phòng, mật khẩu nếu có
+Client -> Server: ROOM_JOIN
+Server -> Dao: Kiểm tra phòng, capacity, mật khẩu
+Dao -> DB: Đọc rooms, ghi room_members
+DB --> Dao: Thành viên hợp lệ
+Server --> Client: RESPONSE tham gia phòng
+Owner -> Client: Bắt đầu bài thi
+Client -> Server: EXAM_START
+Server -> Dao: Tạo phiên, chọn câu hỏi chung
+Dao -> DB: Ghi exam_sessions, exam_questions
+DB --> Dao: Bộ câu hỏi đã cố định
+Server --> Client: EVENT EXAM_STARTED\nkhông gửi đáp án đúng
+Learner -> Client: Chọn đáp án
+Client -> Server: EXAM_ANSWER
+Server -> Dao: Chấm và lưu câu trả lời
+Dao -> DB: Ghi exam_answers, cập nhật điểm
+DB --> Dao: Điểm và trạng thái
+Server --> Client: EVENT EXAM_RESULTS
+Client -> Server: EXAM_LEADERBOARD
+Server --> Client: RESPONSE bảng xếp hạng
+@enduml
+
+@startuml VocaClass_State
+skinparam shadowing false
+[*] --> TimMayChu : Khởi động Client
+TimMayChu --> DangKetNoi : Nhận endpoint hợp lệ
+TimMayChu --> TimMayChu : Chưa tìm thấy / thử lại
+DangKetNoi --> ChuaDangNhap : TLS và DEVICE_NAME thành công
+DangKetNoi --> TimMayChu : Pin chứng chỉ hoặc kết nối lỗi
+ChuaDangNhap --> DaDangNhap : Đăng nhập HTTPS thành công
+ChuaDangNhap --> ChuaDangNhap : Sai thông tin / đăng ký lỗi
+DaDangNhap --> HocTuVung : Tra cứu hoặc mở bài học
+HocTuVung --> DaDangNhap : Quay lại trang chính
+DaDangNhap --> TrongPhong : Tạo hoặc tham gia phòng TCP
+TrongPhong --> DangThi : Chủ phòng bắt đầu bài thi
+DangThi --> DangThi : Gửi câu trả lời / nhận sự kiện
+DangThi --> XemKetQua : Hoàn tất hoặc hết thời gian
+XemKetQua --> TrongPhong : Xem bảng xếp hạng
+TrongPhong --> DaDangNhap : Rời phòng
+DaDangNhap --> ChuaDangNhap : Đăng xuất
+ChuaDangNhap --> TimMayChu : Mất kết nối TCP/TLS
+DaDangNhap --> TimMayChu : Mất kết nối TCP/TLS
+HocTuVung --> TimMayChu : Mất kết nối Server
+TrongPhong --> TimMayChu : Mất kết nối Server
+DangThi --> TimMayChu : Mất kết nối Server
+@enduml
+
+@startuml VocaClass_Activity
+start
+:Client dò Server bằng UDP Broadcast;
+:Nhận endpoint và kiểm tra fingerprint;
+if (Server hợp lệ?) then (Có)
+  :Mở TCP/TLS và gửi DEVICE_NAME;
+  :Nhận connectionId, kiểm tra HTTPS health;
+  :Đăng nhập hoặc đăng ký qua HTTPS;
+  if (Xác thực thành công?) then (Có)
+    :Mở trang chính;
+    switch (Chọn chức năng)
+    case (Tra từ / bài học)
+      :Gửi HTTPS API;
+      :Hiển thị từ, nghĩa, IPA, ví dụ;
+    case (Lịch sử / ôn tập)
+      :Gửi HTTPS API;
+      :Hiển thị lịch sử, chi tiết lần thi;
+    case (Phòng / thi nhóm)
+      :Gửi lệnh TCP/TLS;
+      :Nhận phòng, câu hỏi, sự kiện và kết quả;
+    endswitch
+    :Quay lại trang chính hoặc đăng xuất;
+  else (Không)
+    :Hiển thị lỗi xác thực;
+  endif
+else (Không)
+  :Tiếp tục dò hoặc yêu cầu thử lại;
+endif
+stop
+@enduml
+
+@startuml VocaClass_Class
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+package "client" {
+  class ClientFrame
+  class ClientConnection
+  class HttpsApiClient
+  ClientFrame --> ClientConnection : TCP/TLS
+  ClientFrame --> HttpsApiClient : HTTPS
+}
+package "common" {
+  class Request
+  class Response
+  class UserPrincipal
+  ClientConnection ..> Request : gửi
+  ClientConnection ..> Response : nhận
+}
+package "server" {
+  class TcpServer
+  class ApplicationService
+  class HttpsApiServer
+  class HttpsApiService
+  class ConnectionRegistry
+  class ClientPeer
+  TcpServer --> ApplicationService : dispatch
+  TcpServer --> ConnectionRegistry : đăng ký socket
+  ConnectionRegistry "1" o-- "0..*" ClientPeer
+  ClientPeer --> UserPrincipal : principal
+  ApplicationService --> ConnectionRegistry
+  HttpsApiServer --> HttpsApiService : route
+  HttpsApiService --> ConnectionRegistry : xác minh connectionId
+  ApplicationService ..> Request
+  ApplicationService ..> Response
+}
+package "server.dao" {
+  class UserDao
+  class VocabularyDao
+  class RoomDao
+  class ExamDao
+  class LoginHistoryDao
+  class Database
+  HttpsApiService --> UserDao
+  HttpsApiService --> VocabularyDao
+  HttpsApiService --> ExamDao
+  HttpsApiService --> LoginHistoryDao
+  ApplicationService --> RoomDao
+  ApplicationService --> ExamDao
+  UserDao --> Database
+  VocabularyDao --> Database
+  RoomDao --> Database
+  ExamDao --> Database
+  LoginHistoryDao --> Database
+}
+@enduml

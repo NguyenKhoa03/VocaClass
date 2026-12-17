@@ -9,6 +9,8 @@
    - `06_add_vocabulary_cefr.sql` (migration an toàn, có thể chạy lại)
    - `07_seed_oxford_5000.sql` (thêm bộ CSV được cung cấp; khoảng 4.978 headword sau khi gộp mục trùng)
    - `08_add_room_exam_duration.sql` (nếu database đã được tạo trước thay đổi này; thêm thời lượng thi theo phòng và giữ phòng cũ ở mặc định 10 phút)
+   - `09_replace_active_questions_oxford_a1_a2.sql` (bản trắc nghiệm chính tả cũ; có thể bỏ qua nếu dùng bộ câu hỏi tiếng Anh ở bước 10)
+   - `10_replace_active_questions_english_mcq.sql` (bước cuối được khuyến nghị; lưu trữ bộ câu hỏi đang hoạt động và dùng 75 từ này làm trắc nghiệm tiếng Anh)
 2. Không cần file SQL seed Admin riêng: tài khoản Admin được Server tạo lần đầu khi mở màn hình đăng nhập; mật khẩu mặc định là `admin` / `123` (hoặc giá trị `ADMIN_USERNAME` / `ADMIN_PASSWORD` trong `config/server.env`) và chỉ lưu BCrypt. Sau khi vào console có thể đổi mật khẩu Admin.
 3. Kiểm tra dữ liệu bằng:
 
@@ -17,6 +19,7 @@ USE vocaclass_db;
 SELECT COUNT(*) AS total_active_vocab FROM vocabulary WHERE status='ACTIVE';
 SELECT COUNT(DISTINCT LOWER(TRIM(word))) AS unique_active_words FROM vocabulary WHERE status='ACTIVE';
 SELECT COUNT(*) AS active_questions FROM questions WHERE status='ACTIVE';
+SELECT COUNT(*) AS active_oxford_a1_a2_questions FROM questions WHERE source_key LIKE 'oxford3000-a1-a2-v1-%' AND status='ACTIVE';
 SELECT COUNT(*) AS dictionary_derived_questions FROM questions WHERE source_key LIKE 'dict-vocab-v1-%' AND status='ACTIVE';
 SELECT COUNT(*) AS admin_accounts FROM users WHERE account_type='ADMIN' AND status='ACTIVE';
 SELECT c.name,v.status,COUNT(*) AS words FROM vocabulary v JOIN categories c ON c.category_id=v.category_id
@@ -30,5 +33,7 @@ GROUP BY cefr_level ORDER BY cefr_level;
 Database được tạo mới độc lập tên `vocaclass_db`; các file này không DROP database/bảng, không xóa nội dung hiện tại. Seed từ vựng dùng `INSERT IGNORE` và bỏ qua headword đã có. Không chạy bất kỳ file nào trên DB hiện có nếu chưa chọn schema đích rõ ràng.
 
 Nếu database đã có các bảng, chỉ cần chạy những migration cần thiết: `06_add_vocabulary_cefr.sql`, `07_seed_oxford_5000.sql` nếu chưa seed CSV, và `08_add_room_exam_duration.sql` để bật giới hạn thời gian theo phòng. Migration 08 chỉ thêm cột nếu cột chưa có và giữ phòng cũ ở mặc định 10 phút. Seed 07 tạo một category riêng, không thay thế từ vựng cũ; các mục thiếu nghĩa trong CSV được lưu `ARCHIVED` để không xuất hiện như mục từ chưa hoàn chỉnh. Bản CSV có 22 dòng trùng headword được gộp theo từ, từ loại, nghĩa và CEFR.
+
+`10_replace_active_questions_english_mcq.sql` là bộ được khuyến nghị cho đề mới: 75 câu hỏi và lựa chọn đều bằng tiếng Anh, xây dựng từ 75 đáp án từ vựng chuẩn trong file người dùng gửi. Script chuyển câu hỏi cũ sang `ARCHIVED`, không xóa câu/đáp án để lịch sử cũ vẫn xem lại được. Các câu định nghĩa và ngữ cảnh tiếng Anh do VocaClass biên soạn, không phải câu hỏi trích từ một đề Oxford chính thức. `09_replace_active_questions_oxford_a1_a2.sql` là bản spelling cũ; không cần chạy nếu chỉ muốn dùng bộ mới ở bước 10. Chạy file 10 trên schema `vocaclass_db`.
 
 Server đọc thông số từ biến môi trường, hoặc `config/server.env` được tạo bằng cách sao chép `config/server.env.example`. Tài khoản MySQL chỉ được cấu hình phía Server; Client không kết nối trực tiếp database. Nếu tài khoản Admin cũ còn dùng đúng mật khẩu khởi tạo trước đây `ChangeMe-Local-Only`, lần bootstrap tiếp theo sẽ chuyển hash của riêng tài khoản đó sang mật khẩu cấu hình mới; mật khẩu Admin đã đổi sẽ được giữ nguyên.

@@ -269,7 +269,7 @@ public final class ExamDao {
                             question.put("prompt", result.getString("prompt"));
                             question.put("options", new ArrayList<Map<String, Object>>());
                             Long selectedAnswerId = nullableLong(result, "selected_answer_id");
-                            boolean answered = result.getObject("saved_question_id") != null;
+                            boolean answered = result.getObject("saved_question_id") != null && selectedAnswerId != null;
                             Object savedCorrect = result.getObject("saved_is_correct");
                             boolean correct = savedCorrect != null && result.getBoolean("saved_is_correct");
                             question.put("selectedAnswerId", selectedAnswerId);

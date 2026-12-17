@@ -6,6 +6,10 @@
 
 `05_seed_dictionary_questions.sql` tạo thêm câu hỏi theo mẫu từ các mục từ BEGINNER/INTERMEDIATE được nhập bởi `04_seed_open_vocabulary.sql`. Câu hỏi hỏi nghĩa tiếng Việt của headword; đáp án đúng lấy từ nghĩa đầu tiên trong bản ghi từ điển, còn ba lựa chọn nhiễu lấy từ các nghĩa khác trong cùng nhóm độ khó và từ loại. Mỗi câu có `source_key` bắt đầu bằng `dict-vocab-v1-` và `source_note` ghi rõ đây là câu sinh theo mẫu, không phải câu hỏi nguyên bản từ một bộ đề bên ngoài. Vì lựa chọn nhiễu được ghép tự động và chưa qua biên tập từng câu, cần rà soát trước khi dùng cho bài thi chính thức.
 
+`09_replace_active_questions_oxford_a1_a2.sql` nạp câu hỏi chính tả/lựa chọn dạng từ có trong file `E:\taixuong\a1_a2.sql` do người dùng cung cấp và lưu trữ các bộ câu hỏi cũ khỏi danh sách đề thi mới. File có tiêu đề 1.703 câu nhưng thực tế chỉ cung cấp 75 dòng câu hỏi hoàn chỉnh, nên script chỉ chứa 75 câu đó. Tên/tiêu đề có chữ Oxford nhưng file không kèm giấy phép hoặc chứng minh là nội dung Oxford chính thức; dự án không khẳng định đây là bộ chính thức.
+
+`10_replace_active_questions_english_mcq.sql` dùng 75 đáp án chuẩn lấy từ các dòng hoàn chỉnh trong cùng file làm từ khóa cho 75 câu trắc nghiệm mới. Câu hỏi dạng định nghĩa hoặc điền từ, còn prompt và bốn lựa chọn đều bằng tiếng Anh. Phần định nghĩa/ngữ cảnh do VocaClass biên soạn; script không tuyên bố đây là câu hỏi nguyên bản hay bộ chính thức của Oxford. Câu cũ được lưu trữ để giữ liên kết lịch sử thi.
+
 Phần nghĩa và headword kế thừa nguồn/ghi công ở mục **Từ vựng mở** bên dưới. Việc tạo câu hỏi là phép chuyển đổi bổ sung của VocaClass; không gán bộ câu hỏi này cho Skypedia hoặc các nguồn dữ liệu từ điển.
 
 ## Từ vựng mở

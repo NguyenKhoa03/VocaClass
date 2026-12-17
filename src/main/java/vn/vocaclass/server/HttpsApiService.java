@@ -25,6 +25,7 @@ public final class HttpsApiService implements HttpsApiServer.Handler {
     }
     @FunctionalInterface public interface LoginRecorder {
         String record(long userId, String ip, int port, String deviceName, Instant connectedAt) throws SQLException;
+        default void disconnected(String sessionId) throws SQLException { }
     }
     @FunctionalInterface public interface VocabularySearch {
         List<Map<String,Object>> search(String query, int limit) throws SQLException;
@@ -59,7 +60,12 @@ public final class HttpsApiService implements HttpsApiServer.Handler {
             @Override public UserPrincipal authenticate(String identifier, String password, boolean adminOnly) throws SQLException {
                 return users.authenticate(identifier, password, adminOnly);
             }
-        }, loginHistory::recordLogin, new VocabularySearch() {
+        }, new LoginRecorder() {
+            @Override public String record(long userId, String ip, int port, String deviceName, Instant connectedAt) throws SQLException {
+                return loginHistory.recordLogin(userId, ip, port, deviceName, connectedAt);
+            }
+            @Override public void disconnected(String sessionId) throws SQLException { loginHistory.disconnected(sessionId); }
+        }, new VocabularySearch() {
             @Override public List<Map<String, Object>> search(String query, int limit) throws SQLException {
                 return vocabulary.search(query, limit);
             }
@@ -117,16 +123,37 @@ public final class HttpsApiService implements HttpsApiServer.Handler {
         String identifier = Json.string(body, "identifier");
         UserPrincipal user = accounts.authenticate(identifier, Json.string(body, "password"), false);
         if (user == null) throw new HttpsApiServer.ApiException(401, "Tên đăng nhập/email hoặc mật khẩu không chính xác.");
-        synchronized (peer) {
-            if (!peer.isOpen()) throw new HttpsApiServer.ApiException(409, "Kết nối TCP đã đóng. Hãy kết nối lại.");
-            if (peer.principal() != null) {
-                if (peer.principal().userId() == user.userId()) return HttpsApiServer.ApiResult.ok("Đăng nhập thành công.", userMap(user));
-                throw new HttpsApiServer.ApiException(409, "Kết nối này đang đăng nhập tài khoản khác.");
-            }
+        ConnectionRegistry.LoginReservation reservation = connections.reserveLogin(peer, user.userId());
+        switch (reservation) {
+            case ALREADY_AUTHENTICATED ->
+                    { return HttpsApiServer.ApiResult.ok("Đăng nhập thành công.", userMap(user)); }
+            case ACCOUNT_ACTIVE ->
+                    throw new HttpsApiServer.ApiException(409,
+                            "Tài khoản đang hoạt động trên thiết bị khác. Hãy đăng xuất ở thiết bị đó trước khi đăng nhập lại.");
+            case LOGIN_IN_PROGRESS ->
+                    throw new HttpsApiServer.ApiException(409,
+                            "Tài khoản đang được đăng nhập. Hãy chờ một chút rồi thử lại.");
+            case CONNECTION_UNAVAILABLE ->
+                    throw new HttpsApiServer.ApiException(409, "Kết nối TCP đã đóng. Hãy kết nối lại.");
+            case CONNECTION_IN_USE ->
+                    throw new HttpsApiServer.ApiException(409, "Kết nối này đang đăng nhập tài khoản khác.");
+            case RESERVED -> { }
+        }
+
+        String historyId = null;
+        try {
             String device = Json.optionalString(body, "deviceName");
             peer.setDeviceName(device);
-            String historyId = loginHistory.record(user.userId(), peer.remoteIp(), peer.remotePort(), peer.deviceName(), peer.connectedAt());
-            connections.authenticated(peer, user, historyId);
+            historyId = loginHistory.record(user.userId(), peer.remoteIp(), peer.remotePort(), peer.deviceName(), peer.connectedAt());
+            if (!connections.completeLogin(peer, user, historyId))
+                throw new HttpsApiServer.ApiException(409, "Kết nối đã đóng trước khi hoàn tất đăng nhập. Hãy kết nối lại.");
+        } catch (Exception failure) {
+            connections.cancelLogin(peer, user.userId());
+            if (historyId != null && peer.principal() == null) {
+                try { loginHistory.disconnected(historyId); }
+                catch (SQLException cleanupFailure) { failure.addSuppressed(cleanupFailure); }
+            }
+            throw failure;
         }
         return HttpsApiServer.ApiResult.ok("Đăng nhập thành công.", userMap(user));
     }
