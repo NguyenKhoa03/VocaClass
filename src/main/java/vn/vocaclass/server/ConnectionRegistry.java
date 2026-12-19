@@ -25,10 +25,20 @@ public final class ConnectionRegistry {
     private final Map<String, Long> pendingLoginsByConnection = new HashMap<>();
     private final ConcurrentLinkedDeque<ConnectionSnapshot> recentlyDisconnected = new ConcurrentLinkedDeque<>();
     private volatile Consumer<List<ConnectionSnapshot>> listener = ignored -> { };
+    private volatile Runnable supervisionListener = () -> { };
 
     public void setListener(Consumer<List<ConnectionSnapshot>> listener) {
         this.listener = listener == null ? ignored -> { } : listener;
         notifyListener();
+    }
+
+    public void setSupervisionListener(Runnable listener) {
+        supervisionListener = listener == null ? () -> { } : listener;
+    }
+
+    public void notifySupervisionChanged() {
+        try { supervisionListener.run(); }
+        catch (RuntimeException exception) { System.err.println("Exam supervision UI listener failed."); }
     }
 
     public void add(ClientPeer peer) { peers.put(peer.connectionId(), peer); notifyListener(); }
@@ -130,6 +140,38 @@ public final class ConnectionRegistry {
         peers.values().stream().filter(peer -> peer.joinedRooms().contains(roomId)).forEach(peer -> safeSend(peer, action, data));
     }
 
+    public boolean sendToUser(long userId, String action, Object data) {
+        ClientPeer peer;
+        synchronized (authenticationLock) { peer = authenticatedUsers.get(userId); }
+        if (peer == null || !peer.isOpen()) return false;
+        safeSend(peer, action, data);
+        return true;
+    }
+
+    public ClientPeer authenticatedPeer(long userId) {
+        synchronized (authenticationLock) {
+            ClientPeer peer = authenticatedUsers.get(userId);
+            return peer != null && isLiveAuthenticatedPeer(peer, userId) ? peer : null;
+        }
+    }
+
+    public boolean disconnectUser(long userId) {
+        ClientPeer peer = authenticatedPeer(userId);
+        if (peer == null) return false;
+        try { peer.close(); return true; }
+        catch (IOException ignored) { return false; }
+    }
+
+    public int disconnectIp(String ipAddress) {
+        int closed = 0;
+        for (ClientPeer peer : peers.values()) {
+            if (!peer.remoteIp().equals(ipAddress)) continue;
+            try { peer.close(); closed++; }
+            catch (IOException ignored) { }
+        }
+        return closed;
+    }
+
     public List<ConnectionSnapshot> snapshot() {
         List<ConnectionSnapshot> result = new ArrayList<>(peers.values().stream()
                 .map(peer -> new ConnectionSnapshot(peer.connectionId(), peer.remoteIp(), peer.remotePort(),
@@ -160,6 +202,7 @@ public final class ConnectionRegistry {
     private void notifyListener() {
         try { listener.accept(snapshot()); }
         catch (RuntimeException exception) { System.err.println("Connection UI listener failed: " + exception.getClass().getSimpleName()); }
+        notifySupervisionChanged();
     }
 
     private boolean isLiveAuthenticatedPeer(ClientPeer peer, long userId) {

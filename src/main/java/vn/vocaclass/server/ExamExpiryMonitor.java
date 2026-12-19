@@ -32,7 +32,8 @@ public final class ExamExpiryMonitor implements AutoCloseable {
     private void expire() {
         if (!server.isRunning()) return;
         try {
-            for (long examId : exams.closeExpired()) {
+            java.util.List<Long> expired = exams.closeExpired();
+            for (long examId : expired) {
                 Map<String, Object> result = exams.completedResults(examId);
                 Object roomId = result.get("roomId");
                 if (roomId instanceof Number number && number.longValue() > 0) {
@@ -40,6 +41,7 @@ public final class ExamExpiryMonitor implements AutoCloseable {
                     connections.broadcastAll("ROOMS_CHANGED", Map.of("roomId", number.longValue()));
                 }
             }
+            if (!expired.isEmpty()) connections.notifySupervisionChanged();
         } catch (Exception exception) {
             System.err.println("Exam deadline check failed: " + exception.getClass().getSimpleName());
         }

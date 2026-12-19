@@ -22,6 +22,7 @@ public final class HttpsApiService implements HttpsApiServer.Handler {
     public interface AccountStore {
         UserPrincipal register(String username, String email, String displayName, String password) throws SQLException, AppException;
         UserPrincipal authenticate(String identifier, String password, boolean adminOnly) throws SQLException;
+        default boolean isDisabledAccount(String identifier) throws SQLException { return false; }
     }
     @FunctionalInterface public interface LoginRecorder {
         String record(long userId, String ip, int port, String deviceName, Instant connectedAt) throws SQLException;
@@ -59,6 +60,9 @@ public final class HttpsApiService implements HttpsApiServer.Handler {
             }
             @Override public UserPrincipal authenticate(String identifier, String password, boolean adminOnly) throws SQLException {
                 return users.authenticate(identifier, password, adminOnly);
+            }
+            @Override public boolean isDisabledAccount(String identifier) throws SQLException {
+                return users.isDisabledAccount(identifier);
             }
         }, new LoginRecorder() {
             @Override public String record(long userId, String ip, int port, String deviceName, Instant connectedAt) throws SQLException {
@@ -122,7 +126,11 @@ public final class HttpsApiService implements HttpsApiServer.Handler {
         ClientPeer peer = requirePeer(Json.string(body, "connectionId"), remoteAddress);
         String identifier = Json.string(body, "identifier");
         UserPrincipal user = accounts.authenticate(identifier, Json.string(body, "password"), false);
-        if (user == null) throw new HttpsApiServer.ApiException(401, "Tên đăng nhập/email hoặc mật khẩu không chính xác.");
+        if (user == null) {
+            if (accounts.isDisabledAccount(identifier))
+                throw new HttpsApiServer.ApiException(403, "Tài khoản đã bị khóa bởi quản trị viên Server.");
+            throw new HttpsApiServer.ApiException(401, "Tên đăng nhập/email hoặc mật khẩu không chính xác.");
+        }
         ConnectionRegistry.LoginReservation reservation = connections.reserveLogin(peer, user.userId());
         switch (reservation) {
             case ALREADY_AUTHENTICATED ->

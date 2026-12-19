@@ -31,6 +31,7 @@ public final class TcpServer implements AutoCloseable {
     private volatile Thread acceptThread;
     private volatile UdpDiscoveryServer discoveryServer;
     private volatile Consumer<ClientPeer> disconnectListener = ignored -> { };
+    private volatile java.util.function.Predicate<String> blockedIp = ignored -> false;
 
     public TcpServer(int maxClients, ConnectionRegistry connections, RequestHandler handler) {
         this.maxClients = maxClients;
@@ -40,6 +41,10 @@ public final class TcpServer implements AutoCloseable {
 
     public void setDisconnectListener(Consumer<ClientPeer> listener) {
         disconnectListener = listener == null ? ignored -> { } : listener;
+    }
+
+    public void setBlockedIpPredicate(java.util.function.Predicate<String> predicate) {
+        blockedIp = predicate == null ? ignored -> false : predicate;
     }
 
     public synchronized void start(int port) throws IOException {
@@ -90,6 +95,16 @@ public final class TcpServer implements AutoCloseable {
             Socket socket = null;
             try {
                 socket = serverSocket.accept();
+                try {
+                    if (blockedIp.test(socket.getInetAddress().getHostAddress())) {
+                        closeQuietly(socket);
+                        continue;
+                    }
+                } catch (RuntimeException accessCheckFailure) {
+                    System.err.println("Could not verify the TCP client IP against the Server block list.");
+                    closeQuietly(socket);
+                    continue;
+                }
                 if (socket instanceof SSLSocket secureSocket) {
                     socket.setSoTimeout(5_000);
                     secureSocket.setUseClientMode(false);

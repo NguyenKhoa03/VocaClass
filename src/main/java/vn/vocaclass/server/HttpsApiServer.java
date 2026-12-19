@@ -38,8 +38,13 @@ public final class HttpsApiServer implements AutoCloseable {
     private final Handler handler;
     private volatile HttpsServer server;
     private volatile ExecutorService executor;
+    private volatile java.util.function.Predicate<String> blockedIp = ignored -> false;
 
     public HttpsApiServer(Handler handler) { this.handler = handler; }
+
+    public void setBlockedIpPredicate(java.util.function.Predicate<String> predicate) {
+        blockedIp = predicate == null ? ignored -> false : predicate;
+    }
 
     public synchronized void start(int port, SSLContext tlsContext) throws IOException {
         if (server != null) throw new IllegalStateException("HTTPS API is already running.");
@@ -56,6 +61,8 @@ public final class HttpsApiServer implements AutoCloseable {
                 int status = 500;
                 ApiEnvelope envelope;
                 try {
+                    String remoteIp = exchange.getRemoteAddress().getAddress().getHostAddress();
+                    if (blockedIp.test(remoteIp)) throw new ApiException(403, "Địa chỉ IP này đã bị chặn bởi quản trị viên Server.");
                     byte[] raw = exchange.getRequestMethod().equalsIgnoreCase("POST")
                             ? exchange.getRequestBody().readNBytes(MAX_BODY_BYTES + 1) : new byte[0];
                     if (raw.length > MAX_BODY_BYTES) throw new ApiException(413, "Nội dung yêu cầu vượt quá giới hạn.");

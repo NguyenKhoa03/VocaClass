@@ -18,12 +18,21 @@ public final class ServerMain {
         AppTheme.apply();
         SwingUtilities.invokeLater(() -> {
             ConnectionRegistry registry = new ConnectionRegistry();
+            AccessControlDao accessControl = new AccessControlDao();
             ApplicationService tcpService = new ApplicationService(new LoginHistoryDao(), new RoomDao(), new ExamDao(), registry);
             TcpServer server = new TcpServer(AppConfig.integer("SERVER_MAX_CLIENTS", 64, 1, 500), registry,
                     tcpService);
+            server.setBlockedIpPredicate(ip -> {
+                try { return accessControl.isIpBlocked(ip); }
+                catch (java.sql.SQLException exception) { throw new IllegalStateException(exception); }
+            });
             server.setDisconnectListener(tcpService::onDisconnect);
             HttpsApiServer httpsApi = new HttpsApiServer(new HttpsApiService(new UserDao(), new LoginHistoryDao(),
                     new VocabularyDao(), new ExamDao(), registry));
+            httpsApi.setBlockedIpPredicate(ip -> {
+                try { return accessControl.isIpBlocked(ip); }
+                catch (java.sql.SQLException exception) { throw new IllegalStateException(exception); }
+            });
             ExamExpiryMonitor expiryMonitor = new ExamExpiryMonitor(server, registry, new ExamDao());
             try {
                 startNetworkServices(server, httpsApi);

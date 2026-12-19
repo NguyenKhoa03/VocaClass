@@ -51,6 +51,7 @@ public final class ClientFrame extends JFrame {
     private long userId;
     private long selectedRoomId;
     private long activeExamId;
+    private ExamDialog currentExamDialog;
     private final Set<Long> shownLeaderboardExamIds=new HashSet<>();
     private JPanel dashboard;
     private final JPanel content = new JPanel(new BorderLayout(12,12));
@@ -98,6 +99,7 @@ public final class ClientFrame extends JFrame {
         super("VocaClass — Client học tập"); setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE); setSize(1040,720); setMinimumSize(new Dimension(800,570)); setLocationRelativeTo(null);
         root.setBackground(CONTENT_BG); root.add(authPanel(),"auth"); root.add(buildDashboard(),"home"); setContentPane(root);
         connection.setEventListener(this::onEvent); connection.setDisconnectListener(reason -> SwingUtilities.invokeLater(() -> {
+            if(currentExamDialog!=null)currentExamDialog.stopForDisconnect(reason);
             if(closing)return;serverReady=false;httpsApi=null;connectionId=null;activeServer=null;username=null;displayName=null;userId=0;accountLabel.setText("Chưa đăng nhập");
             updateConnectionButtons(false);cards.show(root,"auth");setStatus("Mất kết nối Server. Client đang tự tìm lại trong mạng LAN…");startDiscoveryLoop();
         }));
@@ -309,17 +311,27 @@ public final class ClientFrame extends JFrame {
     }
     private void createRoom() {
         selectNavigation("Tạo phòng");
-        JTextField name=new JTextField("Phòng VocaClass",22),durationMinutes=new JTextField("10",5);JSpinner questions=new JSpinner(new SpinnerNumberModel(4,1,100,1));JPasswordField password=new JPasswordField(18);JSpinner capacity=new JSpinner(new SpinnerNumberModel(20,2,200,1));JPanel form=new JPanel(new GridLayout(0,2,8,8));form.add(new JLabel("Tên phòng"));form.add(name);form.add(new JLabel("Số câu hỏi"));form.add(questions);form.add(new JLabel("Thời gian làm bài (phút, 1–120)"));form.add(durationMinutes);form.add(new JLabel("Mật khẩu (để trống nếu không cần)"));form.add(password);form.add(new JLabel("Số người tối đa"));form.add(capacity);
+        JTextField name=new JTextField("Phòng VocaClass",22),durationMinutes=new JTextField("10",5);
+        JSpinner questions=new JSpinner(new SpinnerNumberModel(4,1,100,1));
+        JPasswordField password=new JPasswordField(18);JSpinner capacity=new JSpinner(new SpinnerNumberModel(20,2,200,1));
+        JSpinner maxViolations=new JSpinner(new SpinnerNumberModel(3,1,20,1));
+        JComboBox<String> violationAction=violationActionSelector("BLOCK");
+        JPanel form=new JPanel(new GridLayout(0,2,8,8));form.add(new JLabel("Tên phòng"));form.add(name);form.add(new JLabel("Số câu hỏi"));form.add(questions);
+        form.add(new JLabel("Thời gian làm bài (phút, 1–120)"));form.add(durationMinutes);form.add(new JLabel("Mật khẩu (để trống nếu không cần)"));form.add(password);
+        form.add(new JLabel("Số người tối đa"));form.add(capacity);form.add(new JLabel("Số lần vi phạm cho phép"));form.add(maxViolations);
+        form.add(new JLabel("Xử lý khi vượt giới hạn"));form.add(violationAction);
         int durationSeconds;
         while(true){if(JOptionPane.showConfirmDialog(this,form,"Tạo phòng học/thi",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;try{int minutes=Integer.parseInt(durationMinutes.getText().trim());if(minutes<1||minutes>120)throw new NumberFormatException();durationSeconds=minutes*60;break;}catch(NumberFormatException invalid){JOptionPane.showMessageDialog(this,"Thời gian phải là số nguyên từ 1 đến 120 phút.","Thời gian không hợp lệ",JOptionPane.WARNING_MESSAGE);durationMinutes.requestFocusInWindow();durationMinutes.selectAll();}}
-        Map<String,Object> data=Map.of("name",name.getText().trim(),"questionCount",questions.getValue(),"durationSeconds",durationSeconds,"password",new String(password.getPassword()),"maxMembers",capacity.getValue());
+        Map<String,Object> data=Map.of("name",name.getText().trim(),"questionCount",questions.getValue(),"durationSeconds",durationSeconds,"password",new String(password.getPassword()),"maxMembers",capacity.getValue(),"maxViolations",maxViolations.getValue(),"violationAction",violationActionCode(violationAction));
         call("ROOM_CREATE",data,r->{if(!r.success()){message(r.message(),true);return;}JsonObject d=object(r);selectedRoomId=num(d,"roomId");message("Đã tạo phòng. Mã phòng: "+str(d,"roomCode"),false);showRooms();});
     }
-    private void joinRoom(String code,String roomPassword) { call("ROOM_JOIN",Map.of("roomCode",code,"password",roomPassword),r->{if(!r.success()){message(r.message(),true);return;}JsonObject d=object(r);selectedRoomId=num(d,"roomId");message("Bạn đã tham gia phòng "+str(d,"roomCode"),false);showRoomDetail(d);}); }
+    private void joinRoom(String code,String roomPassword) { call("ROOM_JOIN",Map.of("roomCode",code,"password",roomPassword),r->{if(!r.success()){message(r.message(),true);return;}JsonObject d=object(r);selectedRoomId=num(d,"roomId");message("Bạn đã tham gia phòng "+str(d,"roomCode"),false);showRoomDetail(d);call("EXAM_RESUME",Map.of("roomId",num(d,"roomId")),resume->{if(resume.success())launchExam(object(resume));});}); }
     private void showRoomDetail(JsonObject room) {
         JPanel p=page("Phòng "+str(room,"name"),"Mã phòng: "+str(room,"roomCode")+"  •  "+num(room,"memberCount")+" thành viên");JPanel actions=new JPanel(new FlowLayout(FlowLayout.LEFT));actions.setOpaque(false);JButton members=button("Danh sách thành viên",false),start=button("Bắt đầu bài thi chung",true),leave=button("Rời phòng",false);actions.add(members);actions.add(start);actions.add(leave);
         if(isRoomOwner(room)){JButton edit=button("Sửa phòng",false),close=button("Xóa phòng",false);edit.addActionListener(e->editRoom(room));close.addActionListener(e->closeRoom(room));actions.add(edit);actions.add(close);}
-        JTextArea info=new JTextArea("Chủ phòng: "+str(room,"ownerName")+"\nSố câu hỏi đã chọn: "+num(room,"questionCount")+"\nThời gian làm bài: "+(num(room,"durationSeconds")/60)+" phút\nBài thi sử dụng cùng bộ câu hỏi và thứ tự cho tất cả thành viên. Server tự chấm và lưu kết quả.");info.setEditable(false);info.setOpaque(false);info.setForeground(TEXT);JPanel body=new JPanel(new BorderLayout(0,10));body.setOpaque(false);body.add(actions,BorderLayout.NORTH);body.add(info,BorderLayout.CENTER);p.add(body,BorderLayout.CENTER);
+        String policyName=switch(str(room,"violationAction")){case "AUTO_SUBMIT"->"tự động nộp bài";case "BLOCK"->"chặn khỏi phòng";default->"chỉ cảnh báo";};
+        long maxViolations=num(room,"maxViolations");if(maxViolations<1)maxViolations=3;
+        JTextArea info=new JTextArea("Chủ phòng: "+str(room,"ownerName")+"\nSố câu hỏi đã chọn: "+num(room,"questionCount")+"\nThời gian làm bài: "+(num(room,"durationSeconds")/60)+" phút\nGiới hạn giám sát: "+maxViolations+" lần, khi vượt sẽ "+policyName+".\nBài thi sử dụng cùng bộ câu hỏi và thứ tự cho tất cả thành viên. Server tự chấm và lưu kết quả.");info.setEditable(false);info.setOpaque(false);info.setForeground(TEXT);info.setLineWrap(true);info.setWrapStyleWord(true);JPanel body=new JPanel(new BorderLayout(0,10));body.setOpaque(false);body.add(actions,BorderLayout.NORTH);body.add(info,BorderLayout.CENTER);p.add(body,BorderLayout.CENTER);
         members.addActionListener(e->call("ROOM_MEMBERS",Map.of("roomId",num(room,"roomId")),r->{if(!r.success()){message(r.message(),true);return;}JOptionPane.showMessageDialog(this,prettyArray(object(r).getAsJsonArray("members")),"Thành viên phòng",JOptionPane.INFORMATION_MESSAGE);}));
         start.addActionListener(e->call("EXAM_START",Map.of("roomId",num(room,"roomId")),r->{if(!r.success()){message(r.message(),true);return;}launchExam(object(r));}));
         leave.addActionListener(e->call("ROOM_LEAVE",Map.of("roomId",num(room,"roomId")),r->{if(!r.success())message(r.message(),true);showRooms();}));
@@ -329,10 +341,12 @@ public final class ClientFrame extends JFrame {
     private void editRoom(JsonObject room){
         if(!isRoomOwner(room)){message("Chỉ chủ phòng mới được sửa phòng này.",true);return;}
         JTextField name=new JTextField(str(room,"name"),22),durationMinutes=new JTextField(String.valueOf(Math.max(1,num(room,"durationSeconds")/60)),5);JSpinner questions=new JSpinner(new SpinnerNumberModel((int)Math.max(1,num(room,"questionCount")),1,100,1));JSpinner capacity=new JSpinner(new SpinnerNumberModel((int)Math.max(2,num(room,"maxMembers")),2,200,1));
-        JPanel form=new JPanel(new GridLayout(0,2,8,8));form.add(new JLabel("Tên phòng"));form.add(name);form.add(new JLabel("Số câu hỏi"));form.add(questions);form.add(new JLabel("Thời gian làm bài (phút, 1–120)"));form.add(durationMinutes);form.add(new JLabel("Số người tối đa"));form.add(capacity);
+        JSpinner maxViolations=new JSpinner(new SpinnerNumberModel((int)Math.max(1,num(room,"maxViolations")==0?3:num(room,"maxViolations")),1,20,1));
+        JComboBox<String> violationAction=violationActionSelector(str(room,"violationAction"));
+        JPanel form=new JPanel(new GridLayout(0,2,8,8));form.add(new JLabel("Tên phòng"));form.add(name);form.add(new JLabel("Số câu hỏi"));form.add(questions);form.add(new JLabel("Thời gian làm bài (phút, 1–120)"));form.add(durationMinutes);form.add(new JLabel("Số người tối đa"));form.add(capacity);form.add(new JLabel("Số lần vi phạm cho phép"));form.add(maxViolations);form.add(new JLabel("Xử lý khi vượt giới hạn"));form.add(violationAction);
         int durationSeconds;
         while(true){if(JOptionPane.showConfirmDialog(this,form,"Sửa phòng",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;try{int minutes=Integer.parseInt(durationMinutes.getText().trim());if(minutes<1||minutes>120)throw new NumberFormatException();durationSeconds=minutes*60;break;}catch(NumberFormatException invalid){JOptionPane.showMessageDialog(this,"Thời gian phải là số nguyên từ 1 đến 120 phút.","Thời gian không hợp lệ",JOptionPane.WARNING_MESSAGE);durationMinutes.requestFocusInWindow();durationMinutes.selectAll();}}
-        call("ROOM_UPDATE",Map.of("roomId",num(room,"roomId"),"name",name.getText().trim(),"questionCount",questions.getValue(),"maxMembers",capacity.getValue(),"durationSeconds",durationSeconds),r->{if(!r.success()){message(r.message(),true);return;}message(r.message(),false);showRooms();});
+        call("ROOM_UPDATE",Map.of("roomId",num(room,"roomId"),"name",name.getText().trim(),"questionCount",questions.getValue(),"maxMembers",capacity.getValue(),"durationSeconds",durationSeconds,"maxViolations",maxViolations.getValue(),"violationAction",violationActionCode(violationAction)),r->{if(!r.success()){message(r.message(),true);return;}message(r.message(),false);showRooms();});
     }
     private void closeRoom(JsonObject room){
         if(!isRoomOwner(room)){message("Chỉ chủ phòng mới được xóa phòng này.",true);return;}
@@ -421,7 +435,7 @@ public final class ClientFrame extends JFrame {
     }
     private JPanel historyCard(JsonObject row) {
         JPanel item=card();item.setLayout(new BorderLayout(12,6));item.setBorder(new EmptyBorder(14,18,14,18));
-        JPanel info=new JPanel();info.setOpaque(false);info.setLayout(new BoxLayout(info,BoxLayout.Y_AXIS));info.add(label(str(row,"title"),16,TEXT,true));info.add(Box.createVerticalStrut(5));info.add(label("Bắt đầu: "+DateTimeFormats.formatInstant(str(row,"started_at")),13,MUTED,false));
+        JPanel info=new JPanel();info.setOpaque(false);info.setLayout(new BoxLayout(info,BoxLayout.Y_AXIS));info.add(label(str(row,"title"),16,TEXT,true));info.add(Box.createVerticalStrut(5));info.add(label("Bắt đầu: "+DateTimeFormats.formatInstant(str(row,"started_at")),13,MUTED,false));info.add(label("Vi phạm giám sát: "+num(row,"violation_count"),12,MUTED,false));
         JPanel result=new JPanel();result.setOpaque(false);result.setLayout(new BoxLayout(result,BoxLayout.Y_AXIS));result.add(label(num(row,"score")+" điểm",18,BLUE,true));result.add(label(str(row,"status"),12,MUTED,false));JButton review=button("Xem",false);review.addActionListener(e->showExamReview(num(row,"exam_session_id")));JButton leaderboard=button("Xếp hạng",false);leaderboard.addActionListener(e->showExamLeaderboard(num(row,"exam_session_id")));result.add(Box.createVerticalStrut(5));result.add(review);result.add(Box.createVerticalStrut(4));result.add(leaderboard);item.add(info,BorderLayout.CENTER);item.add(result,BorderLayout.EAST);item.setMaximumSize(new Dimension(Integer.MAX_VALUE,160));return item;
     }
     private void showExamLeaderboard(long examId) {
@@ -437,6 +451,15 @@ public final class ClientFrame extends JFrame {
         JDialog dialog=new JDialog(this,"Xem lại bài thi",true);dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);dialog.setLayout(new BorderLayout(12,12));
         JPanel content=new JPanel();content.setLayout(new BoxLayout(content,BoxLayout.Y_AXIS));content.setBackground(CONTENT_BG);content.setBorder(new EmptyBorder(16,18,16,18));
         content.add(label(str(review,"title"),20,TEXT,true));content.add(Box.createVerticalStrut(5));content.add(label("Điểm: "+num(review,"score")+"  •  Trạng thái: "+str(review,"status")+"  •  "+DateTimeFormats.formatInstant(str(review,"startedAt")),13,MUTED,false));content.add(Box.createVerticalStrut(14));
+        content.add(label("Giám sát: "+num(review,"violationCount")+" lần vi phạm",14,TEXT,true));
+        String terminationReason=str(review,"terminationReason");
+        if(!terminationReason.isBlank())content.add(label("Lý do kết thúc: "+terminationReason,13,MUTED,false));
+        JsonArray supervisionEvents=array(review,"supervisionEvents");
+        for(JsonElement item:supervisionEvents){if(!item.isJsonObject())continue;JsonObject event=item.getAsJsonObject();String eventType=str(event,"type");
+            if("VIOLATION".equals(eventType)){String detail=DateTimeFormats.formatInstant(str(event,"serverReceivedAt"))+" — "+str(event,"violationType")+" — "+num(event,"durationMillis")+" ms";content.add(label(detail,12,MUTED,false));}
+            else if("BLOCK".equals(eventType)||"AUTO_SUBMIT".equals(eventType)||"WARNING".equals(eventType)){content.add(label(DateTimeFormats.formatInstant(str(event,"serverReceivedAt"))+" — "+eventType+": "+str(event,"reason"),12,MUTED,false));}
+        }
+        content.add(Box.createVerticalStrut(12));
         JsonArray questions=array(review,"questions");
         if(questions.isEmpty())content.add(label("Không có câu hỏi đã lưu cho lần thi này.",14,MUTED,false));
         for(JsonElement element:questions){
@@ -451,7 +474,20 @@ public final class ClientFrame extends JFrame {
         JScrollPane scroll=new JScrollPane(content);scroll.setBorder(BorderFactory.createEmptyBorder());scroll.getViewport().setBackground(CONTENT_BG);scroll.setPreferredSize(new Dimension(760,540));dialog.add(scroll,BorderLayout.CENTER);
         JButton close=button("Đóng",false);close.addActionListener(e->dialog.dispose());JPanel footer=new JPanel(new FlowLayout(FlowLayout.RIGHT));footer.setBackground(CONTENT_BG);footer.add(close);dialog.add(footer,BorderLayout.SOUTH);dialog.pack();dialog.setMinimumSize(new Dimension(600,400));dialog.setLocationRelativeTo(this);dialog.setVisible(true);
     }
-    private void onEvent(JsonObject event) { String action=event.has("action")?event.get("action").getAsString():"";SwingUtilities.invokeLater(()->{if(action.equals("ROOMS_CHANGED")&&content.isShowing())status.setText("Danh sách phòng vừa được cập nhật từ Server.");if(action.equals("EXAM_STARTED")){JsonObject data=event.has("data")?event.getAsJsonObject("data"):event;if(data.has("questions"))launchExam(data);}if(action.equals("EXAM_RESULTS")){showLeaderboard(event);}}); }
+    private void onEvent(JsonObject event) {
+        String action=event.has("action")?event.get("action").getAsString():"";
+        SwingUtilities.invokeLater(()->{
+            if(action.equals("ROOMS_CHANGED")&&content.isShowing())status.setText("Danh sách phòng vừa được cập nhật từ Server.");
+            if(action.equals("EXAM_STARTED")){JsonObject data=event.has("data")?event.getAsJsonObject("data"):event;if(data.has("questions"))launchExam(data);}
+            if(action.equals("EXAM_RESULTS")){showLeaderboard(event);}
+            if(action.equals("EXAM_WARNING")&&appliesToCurrentExam(event))currentExamDialog.showServerWarning(
+                    str(event,"message"),num(event,"violationCount"),num(event,"maxViolations"));
+            if(action.equals("EXAM_BLOCKED")&&appliesToCurrentExam(event))currentExamDialog.stopForBlock(str(event,"reason"));
+            if(action.equals("EXAM_AUTO_SUBMITTED")&&appliesToCurrentExam(event))currentExamDialog.stopForServerSubmit(str(event,"reason"));
+            if(action.equals("SERVER_DISCONNECT")&&currentExamDialog!=null)currentExamDialog.stopForDisconnect(str(event,"reason"));
+        });
+    }
+    private boolean appliesToCurrentExam(JsonObject event){long eventExamId=num(event,"examId");return currentExamDialog!=null&&(eventExamId<=0||currentExamDialog.examId==eventExamId);}
     private void showLeaderboard(JsonObject result) { long examId=num(result,"examId");if(examId>0&&!shownLeaderboardExamIds.add(examId))return;displayLeaderboard(result);showHistory();}
     private void displayLeaderboard(JsonObject result) {
         JsonArray rows=array(result,"results");
@@ -533,6 +569,11 @@ public final class ClientFrame extends JFrame {
     private static String str(JsonObject o,String key){return o!=null&&o.has(key)&&!o.get(key).isJsonNull()?o.get(key).getAsString():"";}
     private static long num(JsonObject o,String key){try{return o.get(key).getAsLong();}catch(Exception e){return 0;}}
     private static boolean bool(JsonObject o,String key){try{return o.get(key).getAsBoolean();}catch(Exception e){return false;}}
+    private static JComboBox<String> violationActionSelector(String selected){
+        JComboBox<String> selector=new JComboBox<>(new String[]{"Chỉ cảnh báo","Tự động nộp bài","Chặn khỏi phòng thi"});
+        selector.setSelectedIndex(switch(selected){case "AUTO_SUBMIT"->1;case "BLOCK"->2;default->0;});return selector;
+    }
+    private static String violationActionCode(JComboBox<String> selector){return switch(selector.getSelectedIndex()){case 1->"AUTO_SUBMIT";case 2->"BLOCK";default->"WARN";};}
     private static String prettyArray(JsonArray a){StringBuilder b=new StringBuilder();if(a!=null)for(JsonElement e:a){JsonObject o=e.getAsJsonObject();b.append(str(o,"display_name")).append(" (").append(str(o,"username")).append(") — ").append(str(o,"status")).append('\n');}return b.length()==0?"Chưa có thành viên.":b.toString();}
 
     private record VocabularyLesson(String id,String title,String description,List<String> words,Map<String,ExampleText> examples) { }
@@ -595,11 +636,21 @@ public final class ClientFrame extends JFrame {
         private final JTextArea prompt=new JTextArea();
         private final JLabel countdownLabel=label("10:00",16,TEXT,true), examStatus=new JLabel(" ");
         private final JButton next=button("Gửi đáp án",true), finishButton=button("Nộp bài",false);
+        private final JLabel violationLabel=label("Vi phạm: 0 / 3",13,TEXT,true);
+        private final ExamFocusTracker focusTracker;
         private final JScrollPane questionScroll;
         private final Map<Long,Long> answers=new LinkedHashMap<>();
         private int position;
         private long selectedAnswerId;
         private long deadlineNanos;
+        private java.time.Instant focusEpisodeStartedAt;
+        private long focusEpisodeStartedAtNanos;
+        private String focusEpisodeId;
+        private String focusEpisodeType;
+        private long violationCount;
+        private int maxViolations;
+        private long lastWarningCount;
+        private boolean fullscreenModeActive;
         private boolean finishing;
         private java.util.concurrent.CompletableFuture<Response> currentAnswerSave;
         private final javax.swing.Timer countdownTimer=new javax.swing.Timer(250,event->updateCountdown());
@@ -607,14 +658,36 @@ public final class ClientFrame extends JFrame {
         ExamDialog(JFrame owner,JsonObject exam,JsonArray questions){
             super(owner,"Bài thi VocaClass",true);
             this.questions=questions;this.examId=num(exam,"examId");
+            this.violationCount=Math.max(0,num(exam,"violationCount"));
+            this.maxViolations=(int)Math.max(1,num(exam,"maxViolations")==0?3:num(exam,"maxViolations"));
+            long focusThreshold=Math.max(1000,num(exam,"focusThresholdMillis")==0?ExamFocusTracker.DEFAULT_THRESHOLD_MILLIS:num(exam,"focusThresholdMillis"));
+            this.focusTracker=new ExamFocusTracker(focusThreshold);
+            violationLabel.setText("Vi phạm: "+violationCount+" / "+maxViolations);
+            currentExamDialog=this;
             long remainingMillis=num(exam,"remainingMillis");
             if(remainingMillis<=0)remainingMillis=Math.max(1,num(exam,"durationSeconds"))*1000L;
             deadlineNanos=System.nanoTime()+remainingMillis*1_000_000L;
             setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
-            addWindowListener(new java.awt.event.WindowAdapter(){@Override public void windowClosed(java.awt.event.WindowEvent e){countdownTimer.stop();if(activeExamId==ExamDialog.this.examId)activeExamId=0;}});
+            addWindowListener(new java.awt.event.WindowAdapter(){@Override public void windowClosed(java.awt.event.WindowEvent e){countdownTimer.stop();if(activeExamId==ExamDialog.this.examId)activeExamId=0;if(currentExamDialog==ExamDialog.this)currentExamDialog=null;}});
+            fullscreenModeActive=isFullscreenWindow();
+            addWindowFocusListener(new java.awt.event.WindowAdapter(){
+                @Override public void windowLostFocus(java.awt.event.WindowEvent e){beginFocusEpisode(ExamFocusTracker.Signal.FOCUS_LOST);}
+                @Override public void windowGainedFocus(java.awt.event.WindowEvent e){completeFocusEpisode();}
+            });
+            addWindowStateListener(e->{
+                int state=e.getNewState();
+                if((state&Frame.ICONIFIED)!=0)beginFocusEpisode(ExamFocusTracker.Signal.WINDOW_MINIMIZED);
+                boolean fullscreenNow=isFullscreenWindow();
+                if(fullscreenModeActive&&!fullscreenNow){
+                    if(focusTracker.isEpisodeActive())addFocusSignal(ExamFocusTracker.Signal.FULLSCREEN_EXITED);
+                    else reportViolation(new ExamFocusTracker.Violation("FULLSCREEN_EXITED",0));
+                }
+                fullscreenModeActive=fullscreenNow;
+                if((state&Frame.ICONIFIED)==0&&isFocused())completeFocusEpisode();
+            });
             setLayout(new BorderLayout(10,10));getContentPane().setBackground(CONTENT_BG);
             JPanel top=new JPanel(new BorderLayout());top.setOpaque(false);top.add(label("Câu hỏi bài thi",16,TEXT,true),BorderLayout.WEST);
-            JPanel clockPanel=new JPanel(new FlowLayout(FlowLayout.RIGHT,6,0));clockPanel.setOpaque(false);clockPanel.add(label("Còn lại",13,MUTED,false));clockPanel.add(countdownLabel);top.add(clockPanel,BorderLayout.EAST);
+            JPanel clockPanel=new JPanel(new FlowLayout(FlowLayout.RIGHT,10,0));clockPanel.setOpaque(false);clockPanel.add(violationLabel);clockPanel.add(label("Còn lại",13,MUTED,false));clockPanel.add(countdownLabel);top.add(clockPanel,BorderLayout.EAST);
             questionCard.setLayout(new BoxLayout(questionCard,BoxLayout.Y_AXIS));questionCard.setBorder(new EmptyBorder(16,18,16,18));
             prompt.setEditable(false);prompt.setFocusable(false);prompt.setLineWrap(true);prompt.setWrapStyleWord(true);prompt.setOpaque(false);prompt.setForeground(TEXT);prompt.setFont(prompt.getFont().deriveFont(Font.BOLD,20f));prompt.setBorder(null);prompt.setAlignmentX(Component.LEFT_ALIGNMENT);
             options.setOpaque(false);options.setLayout(new BoxLayout(options,BoxLayout.Y_AXIS));options.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -683,6 +756,112 @@ public final class ClientFrame extends JFrame {
             countdownLabel.setText(String.format(Locale.ROOT,"%02d:%02d",seconds/60,seconds%60));
             countdownLabel.setForeground(Color.BLACK);
             if(left<=0&&!finishing){countdownTimer.stop();countdownLabel.setText("00:00");examStatus.setText("Hết giờ — đang tự động nộp bài...");finish(true);}
+        }
+
+        private void beginFocusEpisode(ExamFocusTracker.Signal signal){
+            if(!focusTracker.isEpisodeActive()){
+                focusEpisodeStartedAt=java.time.Instant.now();focusEpisodeStartedAtNanos=System.nanoTime();
+                focusEpisodeId=UUID.randomUUID().toString();focusEpisodeType=signal.name();
+                if(connection.isConnected())connection.request("EXAM_FOCUS_START",Map.of("examId",examId,"eventId",focusEpisodeId,"signal",signal.name()))
+                        .whenComplete((response,error)->SwingUtilities.invokeLater(()->{
+                            if(isDisplayable()&&(error!=null||response==null||!response.success())){
+                                String detail=error!=null?error.getMessage():response==null?"Server không phản hồi.":response.message();
+                                String status="Server chưa xác nhận thời điểm rời cửa sổ: "+(detail==null?"không thể tính sự kiện chưa xác thực.":detail);
+                                examStatus.setText(status);examStatus.setToolTipText(status);
+                            }
+                        }));
+                else examStatus.setText("Chưa kết nối Server để bắt đầu giám sát cửa sổ thi.");
+            }else addFocusSignal(signal);
+            focusTracker.beginEpisode(System.nanoTime(),signal);
+        }
+
+        private void addFocusSignal(ExamFocusTracker.Signal signal){
+            focusTracker.addSignal(signal);
+            if(focusEpisodeType==null||focusEpisodeType.isBlank())focusEpisodeType=signal.name();
+            else if(!java.util.Arrays.asList(focusEpisodeType.split("\\+")).contains(signal.name()))focusEpisodeType+="+"+signal.name();
+        }
+
+        private void completeFocusEpisode(){
+            if(!focusTracker.isEpisodeActive())return;
+            boolean fullscreenNow=isFullscreenWindow();
+            if(fullscreenModeActive&&!fullscreenNow)addFocusSignal(ExamFocusTracker.Signal.FULLSCREEN_EXITED);
+            fullscreenModeActive=fullscreenNow;
+            long now=System.nanoTime();focusTracker.endEpisode(now);
+            long localDuration=Math.max(0,(now-focusEpisodeStartedAtNanos)/1_000_000L);
+            ExamFocusTracker.Violation event=new ExamFocusTracker.Violation(focusEpisodeType==null?"FOCUS_LOST":focusEpisodeType,localDuration);
+            java.time.Instant startedAt=focusEpisodeStartedAt;String eventId=focusEpisodeId;
+            focusEpisodeStartedAt=null;focusEpisodeStartedAtNanos=0;focusEpisodeId=null;focusEpisodeType=null;
+            reportViolation(event,startedAt,eventId);
+        }
+
+        private boolean isFullscreenWindow(){
+            try{return GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice().getFullScreenWindow()==this;}
+            catch(RuntimeException ignored){return false;}
+        }
+
+        private void reportViolation(ExamFocusTracker.Violation violation){
+            reportViolation(violation,java.time.Instant.now(),UUID.randomUUID().toString());
+        }
+
+        private void reportViolation(ExamFocusTracker.Violation violation,java.time.Instant occurredAt,String eventId){
+            if(finishing||!connection.isConnected())return;
+            Map<String,Object> event=Map.of("eventId",eventId,"examId",examId,
+                    "violationType",violation.type(),"durationMillis",violation.durationMillis(),"occurredAt",occurredAt.toString());
+            examStatus.setText("Đang gửi sự kiện giám sát an toàn tới Server…");
+            connection.request("EXAM_VIOLATION",event).whenComplete((response,error)->SwingUtilities.invokeLater(()->{
+                if(isDisposed()||finishing)return;
+                if(error!=null||response==null||!response.success()){
+                    String detail=error!=null?error.getMessage():response==null?"Server không phản hồi.":response.message();
+                    String status="Không xác nhận được sự kiện giám sát: "+(detail==null?"hãy kết nối lại để đồng bộ trạng thái.":detail);
+                    examStatus.setText(status);examStatus.setToolTipText(status);
+                    return;
+                }
+                JsonObject result=object(response);
+                violationCount=num(result,"violationCount");maxViolations=(int)Math.max(1,num(result,"maxViolations"));
+                violationLabel.setText("Vi phạm: "+violationCount+" / "+maxViolations);
+                String actionMessage=str(result,"actionMessage");
+                examStatus.setText(Boolean.TRUE.equals(bool(result,"violationRecorded"))
+                        ?(actionMessage.isBlank()?"Server đã ghi nhận lần rời màn hình thi.":actionMessage)
+                        :"Server xác nhận thời gian rời cửa sổ dưới ngưỡng; không tính vi phạm.");
+            }));
+        }
+
+        private boolean isDisposed(){return !isDisplayable();}
+
+        private void showServerWarning(String message,long count,long maximum){
+            if(finishing)return;
+            long previousWarningCount=lastWarningCount;
+            if(count>0){violationCount=Math.max(violationCount,count);lastWarningCount=Math.max(lastWarningCount,count);}
+            if(maximum>0)maxViolations=(int)maximum;
+            violationLabel.setText("Vi phạm: "+violationCount+" / "+maxViolations);
+            String warning=message==null||message.isBlank()?"Cảnh báo từ giám thị. Hãy tiếp tục làm bài trong cửa sổ VocaClass.":message;
+            examStatus.setText(warning);examStatus.setToolTipText(warning);
+            examStatus.setForeground(new Color(180,45,35));
+            if(count==0||count>previousWarningCount)
+                JOptionPane.showMessageDialog(this,warning+(count>0?"\nSố lần vi phạm: "+count+" / "+maximum:""),"Cảnh báo từ Server",JOptionPane.WARNING_MESSAGE);
+        }
+
+        private void stopForBlock(String reason){
+            if(finishing)return;finishing=true;countdownTimer.stop();next.setEnabled(false);finishButton.setEnabled(false);setAnswerOptionsEnabled(false);
+            examStatus.setText("Đã bị chặn khỏi phòng thi. Đáp án đã lưu trên Server.");activeExamId=0;
+            JOptionPane.showMessageDialog(this,"Bạn đã bị chặn khỏi phòng thi.\nLý do: "+(reason==null||reason.isBlank()?"Không có lý do được cung cấp.":reason),"Bị chặn khỏi phòng thi",JOptionPane.WARNING_MESSAGE);
+            dispose();showHistory();
+        }
+
+        private void stopForServerSubmit(String reason){
+            if(finishing)return;finishing=true;countdownTimer.stop();next.setEnabled(false);finishButton.setEnabled(false);setAnswerOptionsEnabled(false);
+            examStatus.setText("Server đã tự động nộp bài. Đáp án đã lưu được giữ nguyên.");activeExamId=0;
+            JOptionPane.showMessageDialog(this,"Bài thi đã được Server tự động nộp.\nLý do: "+(reason==null||reason.isBlank()?"Vượt giới hạn giám sát.":reason),"Bài thi đã nộp",JOptionPane.INFORMATION_MESSAGE);
+            dispose();showHistory();
+        }
+
+        private void stopForDisconnect(String reason){
+            if(finishing)return;finishing=true;countdownTimer.stop();next.setEnabled(false);finishButton.setEnabled(false);setAnswerOptionsEnabled(false);
+            examStatus.setText("Mất kết nối. Các đáp án Server đã xác nhận vẫn được lưu.");activeExamId=0;
+            if(isDisplayable()){
+                JOptionPane.showMessageDialog(this,"Mất kết nối tới Server. Các đáp án đã được Server xác nhận vẫn được giữ.\nSau khi kết nối lại, hãy tham gia lại phòng để tiếp tục nếu bài thi còn thời gian.\n"+(reason==null?"":reason),"Mất kết nối khi thi",JOptionPane.WARNING_MESSAGE);
+                dispose();
+            }
         }
 
         private void finish(boolean timedOut){

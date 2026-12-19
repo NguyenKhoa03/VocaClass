@@ -53,6 +53,15 @@ public final class UserDao {
         }
     }
 
+    public boolean isDisabledAccount(String identifier) throws SQLException {
+        try (Connection connection = Database.open(); PreparedStatement statement = connection.prepareStatement(
+                "SELECT 1 FROM users WHERE account_type='USER' AND status='DISABLED' "
+                        + "AND (LOWER(username)=LOWER(?) OR LOWER(email)=LOWER(?)) LIMIT 1")) {
+            statement.setString(1, identifier); statement.setString(2, identifier);
+            try (ResultSet result = statement.executeQuery()) { return result.next(); }
+        }
+    }
+
     public List<Map<String, Object>> listUsers(String search) throws SQLException {
         String filter = search == null ? "" : search.trim();
         String sql = "SELECT user_id, username, email, display_name, status, created_at FROM users "
